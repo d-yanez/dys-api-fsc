@@ -111,6 +111,15 @@ test('GET /v1/stock/:sku keeps mapping the same ErrorResponse sent with HTTP 200
   assert.deepEqual(res.body, notFoundBody);
 });
 
+test('GET /v1/stock/:sku never turns another HTTP 400 ErrorCode into a local SKU validation error', async () => {
+  stubGetStock(400, errorResponseXml('1002', 'Invalid sku'));
+
+  const res = await callGetStock('4704751088');
+
+  assert.equal(res.statusCode, 502);
+  assert.deepEqual(res.body, upstreamErrorBody);
+});
+
 test('GET /v1/stock/:sku answers 502 for an HTTP 400 ErrorResponse with another ErrorCode', async () => {
   stubGetStock(400, errorResponseXml('1002', 'Unexpected sender failure'));
 

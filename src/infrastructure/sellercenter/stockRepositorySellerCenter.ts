@@ -141,10 +141,11 @@ export class StockRepositorySellerCenter
       // Seller Center answers unknown SellerSkus with HTTP 400 plus an
       // ErrorResponse body (ErrorCode 1001 "Invalid Seller Sku List"), so a
       // 400 is parsed like a 200 ErrorResponse before falling back to the
-      // generic upstream error. Other non-200 statuses are left untouched.
+      // generic upstream error. Only that unknown-SKU code is promoted: any other
+      // ErrorCode, and every other non-200 status, keeps the generic 502 path.
       const nonOkParsedError = status === 400 ? this.parseErrorResponseFromBody(body) : null;
 
-      if (nonOkParsedError) {
+      if (nonOkParsedError && nonOkParsedError.errorCode === '1001') {
         logger.warn(
           {
             sku,
