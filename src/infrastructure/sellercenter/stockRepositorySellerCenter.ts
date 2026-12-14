@@ -120,6 +120,14 @@ export class StockRepositorySellerCenter
     });
   }
 
+  private parseErrorResponseFromBody(body: string): ParsedFscErrorResponse | null {
+    try {
+      return parseErrorResponse(this.xmlParser.parse(body));
+    } catch {
+      return null;
+    }
+  }
+
   async getStockBySku(sku: string): Promise<StockBySku> {
     const { url } = buildSignedUrl({
       Action: 'GetStock',
@@ -130,6 +138,34 @@ export class StockRepositorySellerCenter
     const { status, body } = await httpGet(url);
 
     if (status !== 200) {
+      // Seller Center answers unknown SellerSkus with HTTP 400 plus an
+      // ErrorResponse body (ErrorCode 1001 "Invalid Seller Sku List"), so a
+      // 400 is parsed like a 200 ErrorResponse before falling back to the
+      // generic upstream error. Other non-200 statuses are left untouched.
+      const nonOkParsedError = status === 400 ? this.parseErrorResponseFromBody(body) : null;
+
+      if (nonOkParsedError) {
+        logger.warn(
+          {
+            sku,
+            status,
+            requestAction: nonOkParsedError.requestAction,
+            errorType: nonOkParsedError.errorType,
+            errorCode: nonOkParsedError.errorCode,
+            errorMessage: nonOkParsedError.errorMessage
+          },
+          '⚠️ Seller Center GetStock returned ErrorResponse with a non-200 HTTP status'
+        );
+
+        throw new SellerCenterGetStockError(
+          nonOkParsedError.errorMessage ?? 'Seller Center GetStock returned ErrorResponse',
+          nonOkParsedError.requestAction,
+          nonOkParsedError.errorType,
+          nonOkParsedError.errorCode,
+          nonOkParsedError.errorMessage
+        );
+      }
+
       logger.error(
         { status, bodySnippet: body.slice(0, 300), sku },
         '❌ Non-200 response from Seller Center GetStock'
