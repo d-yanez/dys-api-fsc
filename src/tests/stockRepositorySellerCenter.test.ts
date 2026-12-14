@@ -138,6 +138,77 @@ test('StockRepositorySellerCenter maps ErrorResponse XML to SellerCenterGetStock
   });
 });
 
+test('StockRepositorySellerCenter maps an HTTP 400 GetStock ErrorResponse to SellerCenterGetStockError', async () => {
+  (sellerCenterClient as unknown as { httpGet: typeof sellerCenterClient.httpGet }).httpGet =
+    async () => ({
+      status: 400,
+      body: `<?xml version="1.0" encoding="UTF-8"?>
+<ErrorResponse>
+  <Head>
+    <RequestAction>GetStock</RequestAction>
+    <ErrorType>Sender</ErrorType>
+    <ErrorCode>1001</ErrorCode>
+    <ErrorMessage>Invalid Seller Sku List: 4704751088</ErrorMessage>
+  </Head>
+  <Body/>
+</ErrorResponse>`
+    });
+
+  const repository = new StockRepositorySellerCenter();
+
+  await assert.rejects(async () => repository.getStockBySku('4704751088'), (err: unknown) => {
+    assert.ok(err instanceof SellerCenterGetStockError);
+    assert.equal(err.requestAction, 'GetStock');
+    assert.equal(err.errorType, 'Sender');
+    assert.equal(err.errorCode, '1001');
+    assert.equal(err.errorMessage, 'Invalid Seller Sku List: 4704751088');
+    return true;
+  });
+});
+
+test('StockRepositorySellerCenter keeps the non-200 error for an HTTP 400 GetStock body without ErrorResponse', async () => {
+  (sellerCenterClient as unknown as { httpGet: typeof sellerCenterClient.httpGet }).httpGet =
+    async () => ({
+      status: 400,
+      body: '<html><body>400 Bad Request</body></html>'
+    });
+
+  const repository = new StockRepositorySellerCenter();
+
+  await assert.rejects(async () => repository.getStockBySku('4704751088'), (err: unknown) => {
+    assert.ok(err instanceof Error);
+    assert.equal(err instanceof SellerCenterGetStockError, false);
+    assert.equal(err.message, 'SellerCenter GetStock HTTP 400');
+    return true;
+  });
+});
+
+test('StockRepositorySellerCenter keeps the non-200 error for an HTTP 500 GetStock response even with an ErrorResponse body', async () => {
+  (sellerCenterClient as unknown as { httpGet: typeof sellerCenterClient.httpGet }).httpGet =
+    async () => ({
+      status: 500,
+      body: `<?xml version="1.0" encoding="UTF-8"?>
+<ErrorResponse>
+  <Head>
+    <RequestAction>GetStock</RequestAction>
+    <ErrorType>Sender</ErrorType>
+    <ErrorCode>1001</ErrorCode>
+    <ErrorMessage>Invalid Seller Sku List: 4704751088</ErrorMessage>
+  </Head>
+  <Body/>
+</ErrorResponse>`
+    });
+
+  const repository = new StockRepositorySellerCenter();
+
+  await assert.rejects(async () => repository.getStockBySku('4704751088'), (err: unknown) => {
+    assert.ok(err instanceof Error);
+    assert.equal(err instanceof SellerCenterGetStockError, false);
+    assert.equal(err.message, 'SellerCenter GetStock HTTP 500');
+    return true;
+  });
+});
+
 test('StockRepositorySellerCenter maps a successful empty GetStock response to a typed not-found error', async () => {
   (sellerCenterClient as unknown as { httpGet: typeof sellerCenterClient.httpGet }).httpGet =
     async () => ({

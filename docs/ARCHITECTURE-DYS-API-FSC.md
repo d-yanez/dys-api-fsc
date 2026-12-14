@@ -246,7 +246,8 @@ Reglas del request FSC:
 - Enviar el SKU con la clave exacta `SellerSku`; no usar `SellerSku[0]` ni `SellerSku[]`.
 
 Mapeo de errores FSC:
-- Si FSC retorna `ErrorResponse` con `ErrorCode=1001` y mensaje `Invalid Seller Sku List...`, responder `404`.
+- Si FSC retorna `ErrorResponse` con `ErrorCode=1001` y mensaje `Invalid Seller Sku List...`, responder `404` (tanto si Seller Center responde HTTP `200` como HTTP `400`).
+- Cualquier otro estado no `200` (otro `ErrorCode`, body no parseable, `5xx`) responde `502`.
 - Errores upstream no mapeados: `502`.
 - Errores internos inesperados: `500`.
 

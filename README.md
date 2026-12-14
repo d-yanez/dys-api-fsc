@@ -69,7 +69,7 @@ Respuesta `200`:
 }
 ```
 
-Error mapeado desde FSC `ErrorResponse` (`ErrorCode=1001`):
+Error mapeado desde FSC `ErrorResponse` (`ErrorCode=1001`), sin importar si Seller Center lo envía con HTTP `200` o `400` (caso real: SKU inexistente responde `400` + `Invalid Seller Sku List`):
 
 ```json
 {
@@ -84,8 +84,8 @@ Error mapeado desde FSC `ErrorResponse` (`ErrorCode=1001`):
 Códigos esperados:
 - `200`: stock encontrado
 - `400`: SKU inválido (formato)
-- `404`: SKU no encontrado en FSC (mapeo `ErrorCode=1001`)
-- `502`: error upstream Falabella
+- `404`: SKU no encontrado en FSC (mapeo `ErrorCode=1001`, mensaje `Invalid Seller Sku List...`, con HTTP `200` o `400` desde Seller Center)
+- `502`: error upstream Falabella (otros `ErrorCode`, body no parseable, `5xx`)
 - `500`: error interno no controlado
 
 ### PUT `/v1/stock`
