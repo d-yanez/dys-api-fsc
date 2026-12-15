@@ -8,7 +8,7 @@ import { Product, ProductAttribute } from "../../domain/products/product";
 import { buildSignedUrl, httpGet } from "./sellerCenterClient";
 import { logger } from "../logger/logger";
 import { env } from "../config/env";
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 
 export type SellerCenterProductsErrorCode = "upstream_error" | "malformed_response";
 
@@ -90,7 +90,7 @@ export class ProductRepositorySellerCenter
 
     if (status !== 200) {
       logger.error(
-        { status, bodySnippet: body.slice(0, 300) },
+        { status, bodyLength: body.length },
         "❌ Non-200 response from Seller Center GetProducts"
       );
       throw new SellerCenterProductsError(
@@ -224,6 +224,9 @@ export class ProductRepositorySellerCenter
 
     const looksJson = trimmed.startsWith("{") || trimmed.startsWith("[");
     const parseXml = (): Record<string, unknown> | null => {
+      if (XMLValidator.validate(trimmed) !== true) {
+        return null;
+      }
       try {
         const parsed = this.catalogXmlParser.parse(trimmed) as Record<string, unknown>;
         return parsed && typeof parsed === "object" ? parsed : null;

@@ -566,3 +566,35 @@ test('PendingUnitsRepositorySellerCenter per-SKU scan stays identical to the ful
     scannedOrders: 2
   });
 });
+
+test('GET /v1/stock/pending-units serializes prototype-named SKUs as own JSON properties', async () => {
+  stubHttpGet(async (url) => ({
+    status: 200,
+    body: JSON.stringify({
+      SuccessResponse: {
+        Body: isAction(url, 'GetOrders')
+          ? { Orders: { Order: [{ OrderId: '1' }] } }
+          : {
+              OrderItems: {
+                OrderItem: [
+                  { OrderId: '1', OrderItemId: '1', Sku: 'constructor', Status: 'pending', Quantity: 2 },
+                  { OrderId: '1', OrderItemId: '2', Sku: '__proto__', Status: 'pending', Quantity: 3 }
+                ]
+              }
+            }
+      }
+    })
+  }));
+
+  const repository = new PendingUnitsRepositorySellerCenter();
+  const res = await callSnapshot({}, new GetPendingUnitsSnapshotUseCase(repository));
+
+  assert.equal(res.statusCode, 200);
+  const json = JSON.stringify(res.body);
+  assert.equal(json.includes('"constructor":2'), true);
+  assert.equal(json.includes('"__proto__":3'), true);
+  const parsed = JSON.parse(json);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed.units, 'constructor'), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed.units, '__proto__'), true);
+  assert.equal(parsed.units['__proto__'], 3);
+});

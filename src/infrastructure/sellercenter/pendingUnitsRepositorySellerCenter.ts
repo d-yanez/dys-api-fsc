@@ -30,6 +30,15 @@ interface PendingAllSkuItem extends PendingUnitItem {
   sellerSku: string;
 }
 
+function setOwnUnit(units: Record<string, number>, sellerSku: string, quantity: number): void {
+  Object.defineProperty(units, sellerSku, {
+    value: quantity,
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+}
+
 export class PendingUnitsRepositorySellerCenter
   implements PendingUnitsRepository, AllPendingUnitsRepository
 {
@@ -100,12 +109,16 @@ export class PendingUnitsRepositorySellerCenter
     try {
       const scan = await this.scanner.scanPendingOrders();
       const items = this.resolveAllPendingItems(scan.rawItems);
+      const unitsBySku = new Map<string, number>();
       const units: Record<string, number> = {};
       let totalPendingUnits = 0;
 
       for (const item of items) {
-        units[item.sellerSku] = (units[item.sellerSku] ?? 0) + item.quantity;
+        unitsBySku.set(item.sellerSku, (unitsBySku.get(item.sellerSku) ?? 0) + item.quantity);
         totalPendingUnits += item.quantity;
+      }
+      for (const [sellerSku, quantity] of unitsBySku) {
+        setOwnUnit(units, sellerSku, quantity);
       }
 
       const elapsedMs = Date.now() - startedAt;
@@ -114,7 +127,7 @@ export class PendingUnitsRepositorySellerCenter
           outcome: 'complete',
           scope: 'all',
           scannedOrders: scan.scannedOrders,
-          skusWithPendingUnits: Object.keys(units).length,
+          skusWithPendingUnits: unitsBySku.size,
           totalPendingUnits,
           pages: scan.pages,
           elapsedMs

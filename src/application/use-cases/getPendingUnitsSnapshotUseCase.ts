@@ -83,12 +83,21 @@ export class GetPendingUnitsSnapshotUseCase {
   private async runScan(): Promise<CachedSnapshot> {
     const result = await this.repository.getAllPendingUnits();
     const readAtMs = this.now();
+    const unitsBySku = new Map<string, number>();
     const units: Record<string, number> = {};
 
     for (const [sellerSku, quantity] of Object.entries(result.units)) {
       if (Number.isInteger(quantity) && quantity > 0) {
-        units[sellerSku] = quantity;
+        unitsBySku.set(sellerSku, quantity);
       }
+    }
+    for (const [sellerSku, quantity] of unitsBySku) {
+      Object.defineProperty(units, sellerSku, {
+        value: quantity,
+        enumerable: true,
+        configurable: true,
+        writable: true
+      });
     }
 
     const snapshot: CachedSnapshot = {
