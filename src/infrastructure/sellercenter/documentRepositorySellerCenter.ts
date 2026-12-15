@@ -5,6 +5,7 @@ import { DocumentRepository } from "../../domain/documents/documentRepository";
 import { ShippingLabel } from "../../domain/documents/shippingLabel";
 import { buildSignedUrl, httpGet } from "./sellerCenterClient";
 import { logger } from "../logger/logger";
+import { env } from "../config/env";
 
 export class DocumentRepositorySellerCenter implements DocumentRepository {
   private xmlParser: XMLParser;
@@ -41,7 +42,9 @@ export class DocumentRepositorySellerCenter implements DocumentRepository {
       "Calling Seller Center GetDocument (shippingParcel)"
     );
 
-    const { status, body } = await httpGet(url);
+    const { status, body } = await httpGet(url, {
+      timeoutMs: env.scDocumentTimeoutMs,
+    });
 
     if (status !== 200) {
       logger.error(

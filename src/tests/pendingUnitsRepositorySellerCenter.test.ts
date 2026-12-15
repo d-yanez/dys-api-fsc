@@ -45,7 +45,7 @@ function emptyOrdersXml(): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <SuccessResponse>
   <Head><ResponseType>Orders</ResponseType></Head>
-  <Body></Body>
+  <Body><Orders></Orders></Body>
 </SuccessResponse>`;
 }
 
@@ -65,7 +65,8 @@ function errorXml(action: string, errorCode: string, message: string): string {
 interface ItemXmlInput {
   orderItemId: string;
   orderId?: string;
-  sellerSku: string;
+  sellerSku?: string;
+  sku?: string;
   status?: string;
   quantityXml?: string;
 }
@@ -74,13 +75,17 @@ function itemsXml(items: ItemXmlInput[]): string {
   const nodes = items
     .map((item) => {
       const orderIdXml = item.orderId ? `<OrderId>${item.orderId}</OrderId>` : '';
+      const sellerSkuXml =
+        item.sellerSku !== undefined ? `<SellerSku>${item.sellerSku}</SellerSku>` : '';
+      const skuXml = item.sku !== undefined ? `<Sku>${item.sku}</Sku>` : '';
       const statusXml = item.status !== undefined ? `<Status>${item.status}</Status>` : '';
       const quantityXml =
         item.quantityXml !== undefined ? item.quantityXml : '<Quantity>1</Quantity>';
       return `<OrderItem>
         <OrderItemId>${item.orderItemId}</OrderItemId>
         ${orderIdXml}
-        <SellerSku>${item.sellerSku}</SellerSku>
+        ${sellerSkuXml}
+        ${skuXml}
         ${statusXml}
         ${quantityXml}
       </OrderItem>`;
@@ -256,6 +261,7 @@ test('PendingUnitsRepositorySellerCenter counts an item without Quantity as one 
 
 const invalidItemQuantityCases: Array<{ name: string; quantityXml?: string }> = [
   { name: 'blank', quantityXml: '<Quantity>   </Quantity>' },
+  { name: 'empty element', quantityXml: '<Quantity/>' },
   { name: 'non-numeric', quantityXml: '<Quantity>abc</Quantity>' },
   { name: 'non-finite', quantityXml: '<Quantity>Infinity</Quantity>' },
   { name: 'fractional', quantityXml: '<Quantity>2.5</Quantity>' },
@@ -428,6 +434,254 @@ test('PendingUnitsRepositorySellerCenter prefers GetMultipleOrderItems and falls
     'GetOrderItems',
     'GetOrderItems'
   ]);
+});
+
+test('PendingUnitsRepositorySellerCenter rejects a GetOrders response without SuccessResponse.Body', async () => {
+  stubHttpGet(async (url) => {
+    if (isAction(url, 'GetOrders')) {
+      return { status: 200, body: '{"SuccessResponse":{}}' };
+    }
+    throw new Error(`Unexpected action for url ${url}`);
+  });
+
+  const repository = new PendingUnitsRepositorySellerCenter({ pageSize: 10 });
+
+  await assert.rejects(
+    async () => repository.getPendingUnitsBySku('1901928641'),
+    (err: unknown) => {
+      assert.ok(err instanceof SellerCenterPendingUnitsError);
+      assert.equal(err.code, 'upstream_error');
+      assert.equal(err.stage, 'GetOrders');
+      return true;
+    }
+  );
+});
+
+test('PendingUnitsRepositorySellerCenter rejects a GetOrders response without an Orders container', async () => {
+  stubHttpGet(async (url) => {
+    if (isAction(url, 'GetOrders')) {
+      return {
+        status: 200,
+        body: `<?xml version="1.0" encoding="UTF-8"?>
+<SuccessResponse>
+  <Body></Body>
+</SuccessResponse>`
+      };
+    }
+    throw new Error(`Unexpected action for url ${url}`);
+  });
+
+  const repository = new PendingUnitsRepositorySellerCenter({ pageSize: 10 });
+
+  await assert.rejects(
+    async () => repository.getPendingUnitsBySku('1901928641'),
+    (err: unknown) => {
+      assert.ok(err instanceof SellerCenterPendingUnitsError);
+      assert.equal(err.code, 'upstream_error');
+      assert.equal(err.stage, 'GetOrders');
+      return true;
+    }
+  );
+});
+
+test('PendingUnitsRepositorySellerCenter falls back per order when a batch omits a requested order and fails if fallback fails', async () => {
+  stubHttpGet(async (url) => {
+    if (isAction(url, 'GetOrders')) {
+      return { status: 200, body: ordersXml(['1001', '1002']) };
+    }
+    if (isAction(url, 'GetMultipleOrderItems')) {
+      return {
+        status: 200,
+        body: itemsXml([
+          {
+            orderItemId: '9001',
+            orderId: '1001',
+            sellerSku: '1901928641',
+            status: 'pending',
+            quantityXml: '<Quantity>1</Quantity>'
+          }
+        ])
+      };
+    }
+    if (isAction(url, 'GetOrderItems')) {
+      return { status: 503, body: '<html>unavailable</html>' };
+    }
+    throw new Error(`Unexpected action for url ${url}`);
+  });
+
+  const repository = new PendingUnitsRepositorySellerCenter({ pageSize: 10, itemBatchSize: 10 });
+
+  await assert.rejects(
+    async () => repository.getPendingUnitsBySku('1901928641'),
+    (err: unknown) => {
+      assert.ok(err instanceof SellerCenterPendingUnitsError);
+      assert.equal(err.code, 'upstream_error');
+      return true;
+    }
+  );
+});
+
+test('PendingUnitsRepositorySellerCenter fetches with GetOrderItems the orders omitted by a batch response', async () => {
+  const fallbackOrderIds: string[] = [];
+
+  stubHttpGet(async (url) => {
+    if (isAction(url, 'GetOrders')) {
+      return { status: 200, body: ordersXml(['1001', '1002']) };
+    }
+    if (isAction(url, 'GetMultipleOrderItems')) {
+      return {
+        status: 200,
+        body: itemsXml([
+          {
+            orderItemId: '9001',
+            orderId: '1001',
+            sellerSku: '1901928641',
+            status: 'pending',
+            quantityXml: '<Quantity>1</Quantity>'
+          }
+        ])
+      };
+    }
+    if (isAction(url, 'GetOrderItems')) {
+      const orderId = new URL(url).searchParams.get('OrderId') ?? '';
+      fallbackOrderIds.push(orderId);
+      return {
+        status: 200,
+        body: itemsXml([
+          {
+            orderItemId: '9002',
+            sellerSku: '1901928641',
+            status: 'pending',
+            quantityXml: '<Quantity>2</Quantity>'
+          }
+        ])
+      };
+    }
+    throw new Error(`Unexpected action for url ${url}`);
+  });
+
+  const repository = new PendingUnitsRepositorySellerCenter({ pageSize: 10, itemBatchSize: 10 });
+  const result = await repository.getPendingUnitsBySku('1901928641');
+
+  assert.deepEqual(fallbackOrderIds, ['1002']);
+  assert.equal(result.pendingUnits, 3);
+  assert.deepEqual(result.items, [
+    { orderId: '1001', orderItemId: '9001', quantity: 1 },
+    { orderId: '1002', orderItemId: '9002', quantity: 2 }
+  ]);
+});
+
+test('PendingUnitsRepositorySellerCenter rejects a batch response missing the OrderItems container', async () => {
+  stubHttpGet(async (url) => {
+    if (isAction(url, 'GetOrders')) {
+      return { status: 200, body: ordersXml(['1001']) };
+    }
+    if (isAction(url, 'GetMultipleOrderItems')) {
+      return { status: 200, body: '{"SuccessResponse":{"Body":{}}}' };
+    }
+    if (isAction(url, 'GetOrderItems')) {
+      return {
+        status: 200,
+        body: itemsXml([
+          {
+            orderItemId: '9001',
+            sellerSku: '1901928641',
+            status: 'pending',
+            quantityXml: '<Quantity>1</Quantity>'
+          }
+        ])
+      };
+    }
+    throw new Error(`Unexpected action for url ${url}`);
+  });
+
+  const repository = new PendingUnitsRepositorySellerCenter({ pageSize: 10, itemBatchSize: 10 });
+
+  await assert.rejects(
+    async () => repository.getPendingUnitsBySku('1901928641'),
+    (err: unknown) => {
+      assert.ok(err instanceof SellerCenterPendingUnitsError);
+      assert.equal(err.code, 'upstream_error');
+      assert.equal(err.stage, 'GetMultipleOrderItems');
+      return true;
+    }
+  );
+});
+
+test('PendingUnitsRepositorySellerCenter rejects a present null item Quantity', async () => {
+  stubHttpGet(async (url) => {
+    if (isAction(url, 'GetOrders')) {
+      return { status: 200, body: ordersXml(['1001']) };
+    }
+    if (isAction(url, 'GetMultipleOrderItems')) {
+      return {
+        status: 200,
+        body: JSON.stringify({
+          SuccessResponse: {
+            Body: {
+              OrderItems: {
+                OrderItem: [
+                  {
+                    OrderItemId: '9001',
+                    OrderId: '1001',
+                    SellerSku: '1901928641',
+                    Status: 'pending',
+                    Quantity: null
+                  }
+                ]
+              }
+            }
+          }
+        })
+      };
+    }
+    throw new Error(`Unexpected action for url ${url}`);
+  });
+
+  const repository = new PendingUnitsRepositorySellerCenter({ pageSize: 10 });
+
+  await assert.rejects(
+    async () => repository.getPendingUnitsBySku('1901928641'),
+    (err: unknown) => {
+      assert.ok(err instanceof SellerCenterPendingUnitsError);
+      assert.equal(err.code, 'invalid_quantity');
+      return true;
+    }
+  );
+});
+
+test('PendingUnitsRepositorySellerCenter fails closed when an item has no SellerSku even if Sku matches', async () => {
+  stubHttpGet(async (url) => {
+    if (isAction(url, 'GetOrders')) {
+      return { status: 200, body: ordersXml(['1001']) };
+    }
+    if (isAction(url, 'GetMultipleOrderItems')) {
+      return {
+        status: 200,
+        body: itemsXml([
+          {
+            orderItemId: '9001',
+            orderId: '1001',
+            sku: '1901928641',
+            status: 'pending',
+            quantityXml: '<Quantity>1</Quantity>'
+          }
+        ])
+      };
+    }
+    throw new Error(`Unexpected action for url ${url}`);
+  });
+
+  const repository = new PendingUnitsRepositorySellerCenter({ pageSize: 10 });
+
+  await assert.rejects(
+    async () => repository.getPendingUnitsBySku('1901928641'),
+    (err: unknown) => {
+      assert.ok(err instanceof SellerCenterPendingUnitsError);
+      assert.equal(err.code, 'invalid_item');
+      return true;
+    }
+  );
 });
 
 test('PendingUnitsRepositorySellerCenter answers zero for a complete scan with no pending orders', async () => {

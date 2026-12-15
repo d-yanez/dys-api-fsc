@@ -17,7 +17,8 @@ export type PendingUnitsErrorCode =
   | 'upstream_error'
   | 'incomplete_pagination'
   | 'inconsistent_pagination'
-  | 'invalid_quantity';
+  | 'invalid_quantity'
+  | 'invalid_item';
 
 export class SellerCenterPendingUnitsError extends Error {
   constructor(
@@ -28,6 +29,13 @@ export class SellerCenterPendingUnitsError extends Error {
   ) {
     super(message);
     this.name = 'SellerCenterPendingUnitsError';
+  }
+}
+
+class MalformedPendingUnitsResponseError extends SellerCenterPendingUnitsError {
+  constructor(message: string, stage: PendingUnitsStage) {
+    super(message, 'upstream_error', stage);
+    this.name = 'MalformedPendingUnitsResponseError';
   }
 }
 
@@ -125,13 +133,24 @@ function invalidQuantityError(reason: string): SellerCenterPendingUnitsError {
 }
 
 function parsePendingItemQuantity(item: Record<string, unknown>): number {
-  const raw = item.Quantity ?? item.ItemQuantity;
+  const hasQuantity = Object.prototype.hasOwnProperty.call(item, 'Quantity');
+  const hasItemQuantity = Object.prototype.hasOwnProperty.call(item, 'ItemQuantity');
 
   // Seller Center returns one OrderItem per unit and production GetMultipleOrderItems
   // responses carry no Quantity element, so an absent quantity is one unit. A
-  // quantity that is present must still be a valid positive integer.
-  if (raw === null || raw === undefined) {
+  // quantity key that is present (including null or an empty element) must still
+  // be a valid positive integer.
+  if (!hasQuantity && !hasItemQuantity) {
     return 1;
+  }
+
+  const raw = hasQuantity ? item.Quantity : item.ItemQuantity;
+
+  if (raw === null) {
+    throw invalidQuantityError('null');
+  }
+  if (raw === undefined) {
+    throw invalidQuantityError('missing');
   }
 
   if (typeof raw === 'number') {
@@ -310,13 +329,42 @@ export class PendingUnitsRepositorySellerCenter implements PendingUnitsRepositor
 
     const parsed = this.parseResponseBody(body, 'GetOrders');
     const success = this.requireSuccessResponse(parsed, 'GetOrders');
-    const root = success as {
-      Body?: { Orders?: { Order?: unknown } };
-    };
-    const ordersNode = root?.Body?.Orders?.Order;
+    const responseBody = this.requireResponseBody(success, 'GetOrders');
 
-    if (ordersNode === null || ordersNode === undefined) {
+    if (
+      !Object.prototype.hasOwnProperty.call(responseBody, 'Orders') ||
+      responseBody.Orders === null ||
+      responseBody.Orders === undefined
+    ) {
+      throw new MalformedPendingUnitsResponseError(
+        'Missing Orders container in Seller Center GetOrders response',
+        'GetOrders'
+      );
+    }
+
+    const ordersContainer = responseBody.Orders;
+    let ordersNode: unknown;
+    if (typeof ordersContainer === 'object' && !Array.isArray(ordersContainer)) {
+      ordersNode = (ordersContainer as Record<string, unknown>).Order;
+    } else if (Array.isArray(ordersContainer)) {
+      ordersNode = ordersContainer;
+    } else if (typeof ordersContainer === 'string' && ordersContainer.trim() === '') {
+      ordersNode = undefined;
+    } else {
+      throw new MalformedPendingUnitsResponseError(
+        'Invalid Orders container in Seller Center GetOrders response',
+        'GetOrders'
+      );
+    }
+
+    if (ordersNode === null || ordersNode === undefined || ordersNode === '') {
       return [];
+    }
+    if (typeof ordersNode !== 'object') {
+      throw new MalformedPendingUnitsResponseError(
+        'Invalid Orders node in Seller Center GetOrders response',
+        'GetOrders'
+      );
     }
 
     const orders = (Array.isArray(ordersNode) ? ordersNode : [ordersNode]) as Record<
@@ -347,12 +395,15 @@ export class PendingUnitsRepositorySellerCenter implements PendingUnitsRepositor
 
     for (const rawItem of rawItems) {
       const item = rawItem.item;
-      const sellerSku =
-        item.SellerSku !== null && item.SellerSku !== undefined
-          ? String(item.SellerSku)
-          : item.Sku !== null && item.Sku !== undefined
-            ? String(item.Sku)
-            : null;
+      const sellerSku = toTrimmedStringOrNull(item.SellerSku);
+
+      if (sellerSku === null) {
+        throw new SellerCenterPendingUnitsError(
+          'Pending item is missing SellerSku',
+          'invalid_item',
+          'map'
+        );
+      }
 
       if (sellerSku !== sku) {
         continue;
@@ -403,14 +454,15 @@ export class PendingUnitsRepositorySellerCenter implements PendingUnitsRepositor
 
     for (let start = 0; start < orderIds.length; start += this.itemBatchSize) {
       const batch = orderIds.slice(start, start + this.itemBatchSize);
+      let batchResult: { items: Record<string, unknown>[]; coveredOrderIds: Set<string> } | undefined;
 
       try {
-        const batchItems = await this.fetchMultipleOrderItems(batch);
-        for (const item of batchItems) {
-          collected.push({ item });
-        }
+        batchResult = await this.fetchMultipleOrderItems(batch);
       } catch (err: unknown) {
         if (isSellerCenterTimeoutError(err)) {
+          throw err;
+        }
+        if (err instanceof MalformedPendingUnitsResponseError) {
           throw err;
         }
 
@@ -429,13 +481,40 @@ export class PendingUnitsRepositorySellerCenter implements PendingUnitsRepositor
             collected.push({ item, fallbackOrderId: orderId });
           }
         }
+        continue;
+      }
+
+      for (const item of batchResult.items) {
+        collected.push({ item });
+      }
+
+      const missingOrderIds = batch.filter((orderId) => !batchResult.coveredOrderIds.has(orderId));
+      if (missingOrderIds.length > 0) {
+        logger.warn(
+          {
+            outcome: 'fallback_missing_orders',
+            stage: 'GetMultipleOrderItems',
+            batchSize: batch.length,
+            missingOrders: missingOrderIds.length
+          },
+          '⚠️ GetMultipleOrderItems omitted orders; falling back to GetOrderItems for them'
+        );
+
+        for (const orderId of missingOrderIds) {
+          const items = await this.fetchOrderItems(orderId);
+          for (const item of items) {
+            collected.push({ item, fallbackOrderId: orderId });
+          }
+        }
       }
     }
 
     return collected;
   }
 
-  private async fetchMultipleOrderItems(orderIds: string[]): Promise<Record<string, unknown>[]> {
+  private async fetchMultipleOrderItems(
+    orderIds: string[]
+  ): Promise<{ items: Record<string, unknown>[]; coveredOrderIds: Set<string> }> {
     const { url } = buildSignedUrl({
       Action: 'GetMultipleOrderItems',
       Version: '1.0',
@@ -455,7 +534,7 @@ export class PendingUnitsRepositorySellerCenter implements PendingUnitsRepositor
 
     const parsed = this.parseResponseBody(body, 'GetMultipleOrderItems');
     const success = this.requireSuccessResponse(parsed, 'GetMultipleOrderItems');
-    return this.extractOrderItems(success, 'GetMultipleOrderItems');
+    return this.extractMultipleOrderItems(success);
   }
 
   private async fetchOrderItems(orderId: string): Promise<Record<string, unknown>[]> {
@@ -478,53 +557,178 @@ export class PendingUnitsRepositorySellerCenter implements PendingUnitsRepositor
 
     const parsed = this.parseResponseBody(body, 'GetOrderItems');
     const success = this.requireSuccessResponse(parsed, 'GetOrderItems');
-    return this.extractOrderItems(success, 'GetOrderItems');
+    const responseBody = this.requireResponseBody(success, 'GetOrderItems');
+
+    if (
+      !Object.prototype.hasOwnProperty.call(responseBody, 'OrderItems') ||
+      responseBody.OrderItems === null ||
+      responseBody.OrderItems === undefined
+    ) {
+      throw new MalformedPendingUnitsResponseError(
+        'Missing OrderItems container in Seller Center GetOrderItems response',
+        'GetOrderItems'
+      );
+    }
+
+    return this.extractOrderItemNodes(responseBody.OrderItems, 'GetOrderItems');
   }
 
-  private extractOrderItems(
+  private requireResponseBody(
     success: Record<string, unknown>,
     stage: PendingUnitsStage
+  ): Record<string, unknown> {
+    const body = success.Body;
+    if (body === null || body === undefined || typeof body !== 'object' || Array.isArray(body)) {
+      throw new MalformedPendingUnitsResponseError(
+        `Missing Body in Seller Center ${stage} response`,
+        stage
+      );
+    }
+    return body as Record<string, unknown>;
+  }
+
+  private extractOrderItemNodes(
+    container: unknown,
+    stage: PendingUnitsStage
   ): Record<string, unknown>[] {
-    const root = success as {
-      Body?: {
-        OrderItems?: { OrderItem?: unknown };
-        Orders?: { Order?: unknown };
-      };
-    };
-
-    const directNode = root?.Body?.OrderItems?.OrderItem;
-    if (directNode !== null && directNode !== undefined) {
-      return toArray(directNode) as Record<string, unknown>[];
-    }
-
-    const ordersNode = root?.Body?.Orders?.Order;
-    if (ordersNode !== null && ordersNode !== undefined) {
-      const collected: Record<string, unknown>[] = [];
-      for (const order of toArray(ordersNode)) {
-        const orderNode = order as Record<string, unknown>;
-        const nestedNode = (orderNode.OrderItems as { OrderItem?: unknown } | undefined)
-          ?.OrderItem;
-        if (nestedNode === null || nestedNode === undefined) {
-          continue;
-        }
-        for (const item of toArray(nestedNode)) {
-          const itemNode = item as Record<string, unknown>;
-          collected.push({
-            ...itemNode,
-            OrderId: itemNode.OrderId ?? orderNode.OrderId
-          });
-        }
+    if (typeof container === 'string') {
+      if (container.trim() === '') {
+        return [];
       }
-      if (collected.length > 0) {
-        return collected;
-      }
+      throw new MalformedPendingUnitsResponseError(
+        `Invalid OrderItems container in Seller Center ${stage} response`,
+        stage
+      );
     }
-
-    throw new SellerCenterPendingUnitsError(
-      `No OrderItems data in Seller Center ${stage} response`,
-      'upstream_error',
+    if (Array.isArray(container)) {
+      return container as Record<string, unknown>[];
+    }
+    if (container !== null && typeof container === 'object') {
+      const node = (container as Record<string, unknown>).OrderItem;
+      if (node === null || node === undefined || node === '') {
+        return [];
+      }
+      if (typeof node === 'string') {
+        throw new MalformedPendingUnitsResponseError(
+          `Invalid OrderItem node in Seller Center ${stage} response`,
+          stage
+        );
+      }
+      return toArray(node) as Record<string, unknown>[];
+    }
+    throw new MalformedPendingUnitsResponseError(
+      `Invalid OrderItems container in Seller Center ${stage} response`,
       stage
     );
+  }
+
+  private extractMultipleOrderItems(
+    success: Record<string, unknown>
+  ): { items: Record<string, unknown>[]; coveredOrderIds: Set<string> } {
+    const stage: PendingUnitsStage = 'GetMultipleOrderItems';
+    const responseBody = this.requireResponseBody(success, stage);
+    const hasOrderItems =
+      Object.prototype.hasOwnProperty.call(responseBody, 'OrderItems') &&
+      responseBody.OrderItems !== null &&
+      responseBody.OrderItems !== undefined;
+    const hasOrders =
+      Object.prototype.hasOwnProperty.call(responseBody, 'Orders') &&
+      responseBody.Orders !== null &&
+      responseBody.Orders !== undefined;
+
+    if (!hasOrderItems && !hasOrders) {
+      throw new MalformedPendingUnitsResponseError(
+        'Missing OrderItems container in Seller Center GetMultipleOrderItems response',
+        stage
+      );
+    }
+
+    if (hasOrderItems) {
+      const items = this.extractOrderItemNodes(responseBody.OrderItems, stage);
+      const coveredOrderIds = new Set<string>();
+      for (const item of items) {
+        const orderId = toTrimmedStringOrNull(item.OrderId);
+        if (orderId) {
+          coveredOrderIds.add(orderId);
+        }
+      }
+      return { items, coveredOrderIds };
+    }
+
+    const ordersContainer = responseBody.Orders;
+    let ordersNode: unknown;
+    if (typeof ordersContainer === 'object' && !Array.isArray(ordersContainer)) {
+      ordersNode = (ordersContainer as Record<string, unknown>).Order;
+    } else if (Array.isArray(ordersContainer)) {
+      ordersNode = ordersContainer;
+    } else if (typeof ordersContainer === 'string' && ordersContainer.trim() === '') {
+      ordersNode = undefined;
+    } else {
+      throw new MalformedPendingUnitsResponseError(
+        'Invalid Orders container in Seller Center GetMultipleOrderItems response',
+        stage
+      );
+    }
+
+    if (ordersNode === null || ordersNode === undefined || ordersNode === '') {
+      return { items: [], coveredOrderIds: new Set<string>() };
+    }
+    if (typeof ordersNode !== 'object') {
+      throw new MalformedPendingUnitsResponseError(
+        'Invalid Orders node in Seller Center GetMultipleOrderItems response',
+        stage
+      );
+    }
+
+    const items: Record<string, unknown>[] = [];
+    const coveredOrderIds = new Set<string>();
+
+    for (const order of toArray(ordersNode)) {
+      if (order === null || typeof order !== 'object') {
+        throw new MalformedPendingUnitsResponseError(
+          'Invalid Order node in Seller Center GetMultipleOrderItems response',
+          stage
+        );
+      }
+      const orderNode = order as Record<string, unknown>;
+      if (
+        !Object.prototype.hasOwnProperty.call(orderNode, 'OrderItems') ||
+        orderNode.OrderItems === null ||
+        orderNode.OrderItems === undefined
+      ) {
+        throw new MalformedPendingUnitsResponseError(
+          'Missing OrderItems container in Seller Center GetMultipleOrderItems response',
+          stage
+        );
+      }
+
+      const nestedItems = this.extractOrderItemNodes(orderNode.OrderItems, stage);
+      let orderId = toTrimmedStringOrNull(orderNode.OrderId);
+      if (!orderId) {
+        for (const nestedItem of nestedItems) {
+          orderId = toTrimmedStringOrNull(nestedItem.OrderId);
+          if (orderId) {
+            break;
+          }
+        }
+      }
+      if (!orderId) {
+        throw new MalformedPendingUnitsResponseError(
+          'Pending order is missing OrderId in Seller Center GetMultipleOrderItems response',
+          stage
+        );
+      }
+
+      coveredOrderIds.add(orderId);
+      for (const item of nestedItems) {
+        items.push({
+          ...item,
+          OrderId: item.OrderId ?? orderId
+        });
+      }
+    }
+
+    return { items, coveredOrderIds };
   }
 
   private parseResponseBody(body: string, stage: PendingUnitsStage): ParsedResponseRoot {

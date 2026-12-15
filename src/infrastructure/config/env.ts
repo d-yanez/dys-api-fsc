@@ -31,6 +31,7 @@ export const env = {
   scFormat: process.env.SC_FORMAT ?? 'JSON',
   scUserAgent: process.env.SC_USER_AGENT ?? 'DYSHOPNOW/dys-api-fsc',
   scHttpTimeoutMs: parsePositiveInteger(process.env.SC_HTTP_TIMEOUT_MS, 20_000),
+  scDocumentTimeoutMs: parsePositiveInteger(process.env.SC_DOCUMENT_TIMEOUT_MS, 120_000),
 
   logLevel: process.env.LOG_LEVEL ?? 'info'
 };

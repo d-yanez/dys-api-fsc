@@ -6,6 +6,11 @@
 - New endpoint `GET /v1/stock/:sku/pending-units`: reads all pending Seller Center orders with paginated `GetOrders`, fetches items via `GetMultipleOrderItems` batches (fallback per-order `GetOrderItems`), filters exact `SellerSku` + item status `pending`, deduplicates by `OrderItemId` and returns complete pending units. Any timeout, upstream error, inconsistent/incomplete pagination or invalid item quantity returns non-2xx with `success:false` and never a partial number.
 - Configurable Seller Center HTTP timeout `SC_HTTP_TIMEOUT_MS` (default `20000` ms) applied to every `GET` and `POST` call, with typed `SellerCenterRequestTimeoutError`.
 
+### Fixed
+- Pending units fail closed (`502`) on malformed Seller Center responses: `GetOrders` without `SuccessResponse.Body` or `Orders` container, batch `GetMultipleOrderItems` missing a requested order (per-order fallback then error), missing `OrderItems` container, present `Quantity: null`/empty, and items without `SellerSku` (`invalid_item`, no `Sku` alias). An absent `Quantity` key still counts as one unit and an explicitly empty `Orders` list still answers `0`.
+- `PUT /v1/stock` accepts optional `facilityId`; a value different from `SC_GSC_FACILITY_ID` returns `409` `facility_mismatch` without calling Seller Center. Absent `facilityId` keeps prior behavior.
+- `GetDocument` label calls keep a long explicit timeout via `SC_DOCUMENT_TIMEOUT_MS` (default `120000` ms) instead of the 20 s default.
+
 ### Changed
 - `GET /v1/stock/:sku` no longer converts missing, blank, non-numeric, non-finite, fractional or negative quantities to `0`; it throws `SellerCenterStockQuantityError` and responds `502`. Valid stock responses and the empty-stock `404` behavior remain unchanged.
 - Seller Center timeouts on stock reads/updates and pending units map to non-2xx responses (`504` on stock and pending-units endpoints).

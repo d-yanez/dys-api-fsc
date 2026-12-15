@@ -91,11 +91,12 @@ Códigos esperados:
 
 ### Timeout de llamadas a Seller Center
 
-- `SC_HTTP_TIMEOUT_MS` (opcional, default: `20000`): timeout absoluto en milisegundos para llamadas HTTP `GET` y `POST` a Seller Center. Aplica a todas las integraciones, incluyendo `GetStock`, `GetOrders`, `GetMultipleOrderItems`, `GetOrderItems`, `UpdateStock` y `FeedStatus`.
+- `SC_HTTP_TIMEOUT_MS` (opcional, default: `20000`): timeout absoluto en milisegundos para llamadas HTTP `GET` y `POST` a Seller Center. Aplica a las integraciones generales, incluyendo `GetStock`, `GetOrders`, `GetMultipleOrderItems`, `GetOrderItems`, `UpdateStock` y `FeedStatus`.
+- `SC_DOCUMENT_TIMEOUT_MS` (opcional, default: `120000`): timeout absoluto para la llamada `GetDocument` (etiqueta/documento de despacho). Se mantiene un timeout largo explícito para no cortar documentos pesados con el default de 20 s.
 
 ### GET `/v1/stock/:sku/pending-units`
 
-Obtiene las unidades pendientes de un `sellerSku` desde Seller Center. Lista todas las órdenes en estado `pending` con `GetOrders` paginado (`Limit`/`Offset` hasta una página corta, con tope de páginas), obtiene sus items (`GetMultipleOrderItems` por lotes con fallback a `GetOrderItems` por orden), conserva solo items con `SellerSku` exactamente igual al solicitado y `Status=pending`, deduplica por `OrderItemId` y suma sus cantidades. Requiere `x-api-key`.
+Obtiene las unidades pendientes de un `sellerSku` desde Seller Center. Lista todas las órdenes en estado `pending` con `GetOrders` paginado (`Limit`/`Offset` hasta una página corta, con tope de páginas), obtiene sus items (`GetMultipleOrderItems` por lotes con fallback a `GetOrderItems` por orden; si un lote omite alguna orden solicitada, esas órdenes se consultan con `GetOrderItems` y si siguen sin resolverse la lectura falla), conserva solo items con `SellerSku` exactamente igual al solicitado y `Status=pending`, deduplica por `OrderItemId` y suma sus cantidades. Requiere `x-api-key`.
 
 Ejemplo:
 
@@ -129,7 +130,7 @@ Respuesta `200`:
 }
 ```
 
-Cualquier fallo (SKU inválido, timeout, error de Seller Center, paginación incompleta o inconsistente, cantidad inválida de un item) responde non-2xx y nunca devuelve un número parcial ni `complete:false` con `pendingUnits`:
+Cualquier fallo (SKU inválido, timeout, error de Seller Center, respuesta sin `Body`/`Orders`/`OrderItems`, paginación incompleta o inconsistente, item sin `SellerSku` o cantidad inválida de un item) responde non-2xx y nunca devuelve un número parcial ni `complete:false` con `pendingUnits`:
 
 ```json
 {
@@ -142,22 +143,23 @@ Cualquier fallo (SKU inválido, timeout, error de Seller Center, paginación inc
 Códigos esperados:
 - `200`: lectura completa
 - `400`: SKU inválido (formato), `error=invalid_sku`
-- `502`: error upstream, paginación incompleta/inconsistente o cantidad inválida (`upstream_error`, `incomplete_pagination`, `inconsistent_pagination`, `invalid_quantity`)
+- `502`: error upstream, paginación incompleta/inconsistente, cantidad inválida o item inválido (`upstream_error`, `incomplete_pagination`, `inconsistent_pagination`, `invalid_quantity`, `invalid_item`)
 - `504`: timeout de Seller Center (`upstream_timeout`)
-
-Cada `OrderItem` de Seller Center es una unidad: un ítem sin `Quantity` cuenta 1; un `Quantity` presente debe ser entero positivo o la respuesta es `invalid_quantity`.
 - `500`: error interno no controlado (`internal_error`)
+
+Cada `OrderItem` de Seller Center es una unidad: un ítem sin la clave `Quantity` cuenta 1; un `Quantity` presente (incluido `null` o elemento vacío) debe ser entero positivo o la respuesta es `invalid_quantity`. Un item sin `SellerSku` falla con `invalid_item` (nunca se usa `Sku` como alias).
 
 ### PUT `/v1/stock`
 
 Actualiza stock de un SKU en Falabella (`UpdateStock`) con body JSON local, internamente transformado a XML.
 
-Body:
+Body (el `facilityId` es opcional; si se envía debe coincidir con `SC_GSC_FACILITY_ID`):
 
 ```json
 {
   "sellerSku": "3516192124",
-  "quantity": 3
+  "quantity": 3,
+  "facilityId": "GSC-SCBFD321E8A8D71"
 }
 ```
 
@@ -182,6 +184,7 @@ Códigos esperados:
 - `200`: update aceptado por FSC (retorna `feedId`)
 - `400`: `sellerSku` o `quantity` inválidos
 - `404`: SKU no encontrado en FSC (mapeo `ErrorCode=1001`)
+- `409`: `facilityId` enviado en el body distinto de `SC_GSC_FACILITY_ID` (`{"success":false,"error":"facility_mismatch","message":"..."}`), sin llamar a Seller Center
 - `502`: error upstream Falabella
 - `500`: error interno no controlado
 

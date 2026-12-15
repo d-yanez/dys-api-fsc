@@ -204,6 +204,25 @@ test('GET /v1/stock/:sku/pending-units maps invalid item quantity to 502 without
   });
 });
 
+test('GET /v1/stock/:sku/pending-units maps an item without SellerSku to 502 without a number', async () => {
+  const res = await callPendingUnits('1901928641', {
+    async execute() {
+      throw new SellerCenterPendingUnitsError(
+        'Pending item is missing SellerSku',
+        'invalid_item',
+        'map'
+      );
+    }
+  });
+
+  assert.equal(res.statusCode, 502);
+  assert.deepEqual(res.body, {
+    success: false,
+    error: 'invalid_item',
+    message: 'Pending item is missing SellerSku'
+  });
+});
+
 test('GET /v1/stock/:sku/pending-units maps incomplete pagination to 502 without a number', async () => {
   const res = await callPendingUnits('1901928641', {
     async execute() {
