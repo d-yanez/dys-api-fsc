@@ -722,3 +722,28 @@ test('PendingUnitsRepositorySellerCenter maps an ErrorResponse from GetOrders to
     }
   );
 });
+
+test('PendingUnitsRepositorySellerCenter fails closed when the per-order fallback returns no items for an omitted order', async () => {
+  stubHttpGet(async (url) => {
+    if (isAction(url, 'GetOrders')) {
+      return { status: 200, body: ordersXml(['1001', '1002']) };
+    }
+    if (isAction(url, 'GetMultipleOrderItems')) {
+      return {
+        status: 200,
+        body: itemsXml([{ orderItemId: '9001', orderId: '1001', sellerSku: '1901928641', status: 'pending' }])
+      };
+    }
+    if (isAction(url, 'GetOrderItems')) {
+      return {
+        status: 200,
+        body: JSON.stringify({ SuccessResponse: { Body: { OrderItems: { OrderItem: [] } } } })
+      };
+    }
+    throw new Error(`Unexpected action for url ${url}`);
+  });
+
+  const repository = new PendingUnitsRepositorySellerCenter({ pageSize: 10 });
+
+  await assert.rejects(async () => repository.getPendingUnitsBySku('1901928641'));
+});

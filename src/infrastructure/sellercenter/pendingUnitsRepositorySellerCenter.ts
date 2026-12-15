@@ -570,7 +570,16 @@ export class PendingUnitsRepositorySellerCenter implements PendingUnitsRepositor
       );
     }
 
-    return this.extractOrderItemNodes(responseBody.OrderItems, 'GetOrderItems');
+    // A pending order always has at least one item; an empty answer cannot prove
+    // the order holds no units of the SKU, so the scan fails closed.
+    const items = this.extractOrderItemNodes(responseBody.OrderItems, 'GetOrderItems');
+    if (items.length === 0) {
+      throw new MalformedPendingUnitsResponseError(
+        `Seller Center GetOrderItems returned no items for pending order ${orderId}`,
+        'GetOrderItems'
+      );
+    }
+    return items;
   }
 
   private requireResponseBody(
