@@ -2,6 +2,17 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+function parsePositiveInteger(value: string | undefined, fallback: number): number {
+  if (value === undefined || value.trim() === '') {
+    return fallback;
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 1) {
+    return fallback;
+  }
+  return parsed;
+}
+
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: Number(process.env.PORT ?? 8080),
@@ -19,6 +30,8 @@ export const env = {
   // ⚠️ Recomendado: usar JSON para simplificar el parsing.
   scFormat: process.env.SC_FORMAT ?? 'JSON',
   scUserAgent: process.env.SC_USER_AGENT ?? 'DYSHOPNOW/dys-api-fsc',
+  scHttpTimeoutMs: parsePositiveInteger(process.env.SC_HTTP_TIMEOUT_MS, 20_000),
+  scDocumentTimeoutMs: parsePositiveInteger(process.env.SC_DOCUMENT_TIMEOUT_MS, 120_000),
 
   logLevel: process.env.LOG_LEVEL ?? 'info'
 };

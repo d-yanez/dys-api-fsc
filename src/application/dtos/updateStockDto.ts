@@ -1,6 +1,7 @@
 export interface UpdateStockRequestDto {
   sellerSku: string;
   quantity: number;
+  facilityId?: unknown;
 }
 
 export interface UpdateStockResponseDto {

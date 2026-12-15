@@ -34,6 +34,16 @@ export class SellerCenterStockNotFoundError extends Error {
   }
 }
 
+export class SellerCenterStockQuantityError extends Error {
+  constructor(
+    public readonly sku: string,
+    public readonly reason: string
+  ) {
+    super(`Invalid stock quantity in Seller Center GetStock response: ${reason}`);
+    this.name = 'SellerCenterStockQuantityError';
+  }
+}
+
 export class SellerCenterUpdateStockError extends Error {
   constructor(
     message: string,
@@ -69,17 +79,46 @@ function toTrimmedStringOrNull(value: unknown): string | null {
   return str.length > 0 ? str : null;
 }
 
-function toNumberOrZero(value: unknown): number {
+function parseRequiredStockQuantity(value: unknown, sku: string): number {
   if (value === null || value === undefined) {
-    return 0;
+    throw new SellerCenterStockQuantityError(sku, 'missing');
   }
 
-  const parsed = Number(String(value).trim());
-  if (Number.isNaN(parsed) || !Number.isFinite(parsed)) {
-    return 0;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new SellerCenterStockQuantityError(sku, 'non-finite');
+    }
+    if (value < 0) {
+      throw new SellerCenterStockQuantityError(sku, 'negative');
+    }
+    if (!Number.isInteger(value)) {
+      throw new SellerCenterStockQuantityError(sku, 'fractional');
+    }
+    return value;
   }
 
-  return parsed;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+      throw new SellerCenterStockQuantityError(sku, 'blank');
+    }
+    const parsed = Number(trimmed);
+    if (Number.isNaN(parsed)) {
+      throw new SellerCenterStockQuantityError(sku, 'non-numeric');
+    }
+    if (!Number.isFinite(parsed)) {
+      throw new SellerCenterStockQuantityError(sku, 'non-finite');
+    }
+    if (parsed < 0) {
+      throw new SellerCenterStockQuantityError(sku, 'negative');
+    }
+    if (!Number.isInteger(parsed)) {
+      throw new SellerCenterStockQuantityError(sku, 'fractional');
+    }
+    return parsed;
+  }
+
+  throw new SellerCenterStockQuantityError(sku, 'non-numeric');
 }
 
 function parseErrorResponse(parsed: unknown): ParsedFscErrorResponse | null {
@@ -248,7 +287,7 @@ export class StockRepositorySellerCenter
 
     const warehouses: StockWarehouse[] = warehousesArray.map((warehouse) => {
       const sellerSku = toTrimmedStringOrNull(warehouse.SellerSku) ?? sku;
-      const quantity = toNumberOrZero(warehouse.Quantity);
+      const quantity = parseRequiredStockQuantity(warehouse.Quantity, sku);
 
       return {
         sellerWarehouseId: toTrimmedStringOrNull(warehouse.SellerWarehouseId),

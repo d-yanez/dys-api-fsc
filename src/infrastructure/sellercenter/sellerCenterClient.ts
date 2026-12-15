@@ -63,14 +63,41 @@ function stripSignature(url: string): string {
   return url.replace(/([?&])Signature=[^&]+&?/, '$1').replace(/[?&]$/, '');
 }
 
+export class SellerCenterRequestTimeoutError extends Error {
+  constructor(public readonly timeoutMs: number) {
+    super(`Seller Center request timed out after ${timeoutMs}ms`);
+    this.name = 'SellerCenterRequestTimeoutError';
+  }
+}
+
+const DEFAULT_SELLER_CENTER_TIMEOUT_MS = 20_000;
+
+function resolveTimeoutMs(explicitTimeoutMs?: number): number {
+  const candidate =
+    explicitTimeoutMs !== undefined && explicitTimeoutMs > 0
+      ? explicitTimeoutMs
+      : env.scHttpTimeoutMs;
+  if (Number.isFinite(candidate) && candidate > 0) {
+    return candidate;
+  }
+  return DEFAULT_SELLER_CENTER_TIMEOUT_MS;
+}
+
 export async function httpGet(
   url: string,
   options?: { signal?: AbortSignal; timeoutMs?: number }
 ): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
-    const u = new URL(url);
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      reject(new Error('Invalid Seller Center URL'));
+      return;
+    }
     const action = u.searchParams.get('Action');
     logger.debug({ action }, '🌐 Calling Seller Center GET');
+    const timeoutMs = resolveTimeoutMs(options?.timeoutMs);
     let timeout: NodeJS.Timeout | undefined;
     const req = https.get(
       {
@@ -86,6 +113,7 @@ export async function httpGet(
         let data = '';
         res.on('data', (chunk) => (data += chunk));
         res.on('end', () => {
+          if (timeout) clearTimeout(timeout);
           const status = res.statusCode ?? 0;
           if (status !== 200 && process.env.DEBUG_SC_REQUESTS === 'true') {
             logger.warn(
@@ -99,6 +127,7 @@ export async function httpGet(
     );
 
     req.on('error', (err) => {
+      if (timeout) clearTimeout(timeout);
       logger.error({ errorType: err.name, action }, '❌ Error in httpGet to Seller Center');
       reject(err);
     });
@@ -107,13 +136,10 @@ export async function httpGet(
       if (timeout) clearTimeout(timeout);
     });
 
-    if (options?.timeoutMs && options.timeoutMs > 0) {
-      timeout = setTimeout(() => {
-        const error = new Error(`Seller Center request timed out after ${options.timeoutMs}ms`);
-        error.name = 'SellerCenterRequestTimeoutError';
-        req.destroy(error);
-      }, options.timeoutMs);
-    }
+    timeout = setTimeout(() => {
+      const error = new SellerCenterRequestTimeoutError(timeoutMs);
+      req.destroy(error);
+    }, timeoutMs);
   });
 }
 
@@ -123,9 +149,17 @@ export async function httpPost(
   extraHeaders?: Record<string, string>,
   options?: { signal?: AbortSignal; timeoutMs?: number }
 ): Promise<{ status: number; body: string }> {
-  logger.debug({ url }, '🌐 Calling Seller Center POST');
   return new Promise((resolve, reject) => {
-    const u = new URL(url);
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      reject(new Error('Invalid Seller Center URL'));
+      return;
+    }
+    const action = u.searchParams.get('Action');
+    logger.debug({ action }, '🌐 Calling Seller Center POST');
+    const timeoutMs = resolveTimeoutMs(options?.timeoutMs);
     const requestBody = body ?? '';
     const headers: Record<string, string> = {
       'User-Agent': env.scUserAgent
@@ -157,6 +191,7 @@ export async function httpPost(
         let data = '';
         res.on('data', (chunk) => (data += chunk));
         res.on('end', () => {
+          if (timeout) clearTimeout(timeout);
           const status = res.statusCode ?? 0;
           if (status !== 200 && process.env.DEBUG_SC_REQUESTS === 'true') {
             logger.warn(
@@ -170,7 +205,8 @@ export async function httpPost(
     );
 
     req.on('error', (err) => {
-      logger.error({ err }, '❌ Error in httpPost to Seller Center');
+      if (timeout) clearTimeout(timeout);
+      logger.error({ errorType: err.name, action }, '❌ Error in httpPost to Seller Center');
       reject(err);
     });
 
@@ -178,13 +214,10 @@ export async function httpPost(
       if (timeout) clearTimeout(timeout);
     });
 
-    if (options?.timeoutMs && options.timeoutMs > 0) {
-      timeout = setTimeout(() => {
-        const error = new Error(`Seller Center request timed out after ${options.timeoutMs}ms`);
-        error.name = 'SellerCenterRequestTimeoutError';
-        req.destroy(error);
-      }, options.timeoutMs);
-    }
+    timeout = setTimeout(() => {
+      const error = new SellerCenterRequestTimeoutError(timeoutMs);
+      req.destroy(error);
+    }, timeoutMs);
 
     if (requestBody.length > 0) {
       req.write(requestBody);

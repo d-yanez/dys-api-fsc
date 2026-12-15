@@ -248,8 +248,14 @@ Reglas del request FSC:
 Mapeo de errores FSC:
 - Si FSC retorna `ErrorResponse` con `ErrorCode=1001` y mensaje `Invalid Seller Sku List...`, responder `404` (tanto si Seller Center responde HTTP `200` como HTTP `400`).
 - Cualquier otro estado no `200` (otro `ErrorCode`, body no parseable, `5xx`) responde `502`.
+- Una cantidad de stock faltante, vacía, no numérica, no finita, fraccional o negativa lanza `SellerCenterStockQuantityError` y responde `502` (nunca se transforma silenciosamente en `0`).
+- Timeout de Seller Center responde `504`.
 - Errores upstream no mapeados: `502`.
 - Errores internos inesperados: `500`.
+
+Timeout Seller Center:
+- `sellerCenterClient` aplica un timeout absoluto configurable con `SC_HTTP_TIMEOUT_MS` (default `20000` ms) a todo request `GET` y `POST` hacia Seller Center. Al expirar lanza `SellerCenterRequestTimeoutError`; no se agregan retries.
+- La llamada `GetDocument` (etiqueta/documento de despacho) usa un timeout explícito largo configurable con `SC_DOCUMENT_TIMEOUT_MS` (default `120000` ms), para no heredar el default corto de 20 s.
 
 Testing mínimo obligatorio:
 - Unit tests de parseo XML (`SuccessResponse` y `ErrorResponse`).
@@ -258,7 +264,8 @@ Testing mínimo obligatorio:
 
 Update stock:
 - `PUT /v1/stock`
-- Body JSON: `sellerSku`, `quantity`.
+- Body JSON: `sellerSku`, `quantity`, y `facilityId` opcional.
+- Si `facilityId` está presente y no coincide con `SC_GSC_FACILITY_ID`, responde `409` con `{"success":false,"error":"facility_mismatch","message":"..."}` sin llamar a Seller Center. Si está ausente, el comportamiento no cambia.
 - En infraestructura se transforma a XML `UpdateStock`.
 - `GSCFacilityId` debe salir de `SC_GSC_FACILITY_ID` (env obligatoria).
 - Respuesta efectiva: `success`, `status`, `action`, `sellerSku`, `quantity`, `facilityId`, `feedId`.
@@ -267,6 +274,16 @@ Feed status:
 - `GET /v1/feed/status/:feedId` (alias: `GET /v1/fee/status/:feedId`)
 - Consulta `FeedStatus` en Falabella con `FeedID`.
 - Respuesta efectiva: `success`, `feedId`, `status`, `action`, `creationDate`, `updatedDate`, `source`, `totalRecords`, `processedRecords`, `failedRecords`.
+
+Pending units:
+- `GET /v1/stock/:sku/pending-units`
+- Lista todas las órdenes `pending` con `GetOrders` paginado (`Limit`/`Offset` hasta una página corta y con tope de páginas; paginación incompleta o inconsistente falla).
+- Una respuesta de `GetOrders` sin `SuccessResponse.Body` o sin contenedor `Orders`, o de items sin contenedor `OrderItems`/`Body`, falla con `upstream_error` (`502`); una lista `Orders` vacía explícita sigue siendo `0` válido.
+- Obtiene items con `GetMultipleOrderItems` por lotes (`OrderIdList`). Si el lote omite alguna orden solicitada, consulta esas órdenes con `GetOrderItems`; si siguen sin resolverse o fallan, la lectura falla (`502`) y nunca devuelve `complete:true`.
+- Filtra `Sku` (SKU del vendedor en el `OrderItem`; los ítems reales no traen `SellerSku`) exactamente igual al solicitado y `Status=pending`; un item sin `Sku` falla con `invalid_item` (`502`) y nunca se matchea usando `ShopSku`. Deduplica por `OrderItemId`.
+- Un item sin la clave `Quantity` cuenta 1 unidad; un `Quantity` presente (incluido `null` o elemento vacío) debe ser entero positivo o falla con `invalid_quantity` (`502`).
+- Respuesta `200`: `success`, `sellerSku`, `pendingUnits`, `items[{orderId,orderItemId,quantity}]`, `scannedOrders`, `complete:true`, `readAt` (RFC3339).
+- Cualquier fallo responde non-2xx con `success:false`, `error`, `message`; nunca `complete:false` con un número. Códigos `502`: `upstream_error`, `incomplete_pagination`, `inconsistent_pagination`, `invalid_quantity`, `invalid_item`.
 
 Ready to ship status:
 - `POST /v1/status/ready-to-ship`

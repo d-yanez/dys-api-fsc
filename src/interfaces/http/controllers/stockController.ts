@@ -2,8 +2,10 @@ import { Request, Response } from 'express';
 import { logger } from '../../../infrastructure/logger/logger';
 import {
   SellerCenterGetStockError,
-  SellerCenterStockNotFoundError
+  SellerCenterStockNotFoundError,
+  SellerCenterStockQuantityError
 } from '../../../infrastructure/sellercenter/stockRepositorySellerCenter';
+import { SellerCenterRequestTimeoutError } from '../../../infrastructure/sellercenter/sellerCenterClient';
 
 interface GetStockBySkuExecutor {
   execute(sku: string): Promise<unknown>;
@@ -21,10 +23,17 @@ export class StockController {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       let fscErrorCode: string | undefined;
+      const isTimeout =
+        err instanceof SellerCenterRequestTimeoutError ||
+        (err instanceof Error && err.name === 'SellerCenterRequestTimeoutError');
       if (err instanceof SellerCenterGetStockError) {
         fscErrorCode = err.errorCode;
       } else if (err instanceof SellerCenterStockNotFoundError) {
         fscErrorCode = 'stock_not_found';
+      } else if (err instanceof SellerCenterStockQuantityError) {
+        fscErrorCode = 'invalid_stock_quantity';
+      } else if (isTimeout) {
+        fscErrorCode = 'upstream_timeout';
       }
 
       logger.error(
@@ -42,6 +51,18 @@ export class StockController {
 
       if (message === 'Invalid sku') {
         return res.status(400).json({ error: 'sku inválido' });
+      }
+
+      if (isTimeout) {
+        return res.status(504).json({
+          error: 'Error consultando Falabella Seller Center GetStock'
+        });
+      }
+
+      if (err instanceof SellerCenterStockQuantityError) {
+        return res.status(502).json({
+          error: 'Error consultando Falabella Seller Center GetStock'
+        });
       }
 
       if (err instanceof SellerCenterStockNotFoundError) {
