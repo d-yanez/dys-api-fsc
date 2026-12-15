@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-15
+
+### Added
+- New endpoint `GET /v1/products?offset=&limit=`: reads Seller Center `GetProducts` with `Offset`/`Limit` and returns `{success, offset, limit, total?, products:[{sellerSku, shopSku, status}]}`. Validates `offset` integer `>= 0` (default `0`) and `limit` integer `1..500` (default `500`) with `400`; malformed responses/containers or a product without `SellerSku` return `502` and never a partial page as success.
+- New endpoint `GET /v1/stock/pending-units?maxAgeSeconds=N`: one full pending-orders scan aggregated into `{success, complete:true, readAt, scannedOrders, units}` with only SKUs `> 0`; `maxAgeSeconds` integer `0..300` (default `0`). Single-flight shares one in-flight scan across concurrent callers, caches successful snapshots in memory while age `<= maxAgeSeconds`, never caches failures and rejects every waiter with the error.
+- Extracted shared `PendingOrdersScanner` used by both the per-SKU pending-units reader and the full snapshot scan, preserving per-SKU behavior.
+- Logs for products read count/pagination and snapshot counts, `cacheHit`, `snapshotAgeMs` and `elapsedMs` without API keys or customer data.
+
+### Testing
+- Added RED-first tests for `GET /v1/products` contract/validation/fail-closed parsing, `GET /v1/stock/pending-units` contract/validation/single-flight/cache/no-cache-on-error, and shared full-scan fail-closed behavior; verified per-SKU endpoint unchanged.
+
 ## 2026-12-14
 
 ### Added

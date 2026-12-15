@@ -14,3 +14,12 @@ export interface PendingUnitsSnapshot {
 export interface PendingUnitsRepository {
   getPendingUnitsBySku(sku: string): Promise<PendingUnitsSnapshot>;
 }
+
+export interface PendingUnitsAllSnapshot {
+  units: Record<string, number>;
+  scannedOrders: number;
+}
+
+export interface AllPendingUnitsRepository {
+  getAllPendingUnits(): Promise<PendingUnitsAllSnapshot>;
+}
