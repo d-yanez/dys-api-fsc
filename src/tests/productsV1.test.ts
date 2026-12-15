@@ -306,6 +306,32 @@ test('ProductRepositorySellerCenter.listProducts parses XML pages', async () => 
   });
 });
 
+test('ProductRepositorySellerCenter.listProducts parses a real-size page whose descriptions carry more than 1000 escaped entities', async () => {
+  const description = '&lt;p&gt;Caf&amp;eacute; &amp; t&amp;eacute;&lt;/p&gt;'.repeat(400);
+  const product = (sku: string, shop: string) => `<Product>
+    <SellerSku>${sku}</SellerSku>
+    <ShopSku>${shop}</ShopSku>
+    <Name>Set &amp; caja</Name>
+    <Description>${description}</Description>
+    <Status>active</Status>
+  </Product>`;
+  (sellerCenterClient as unknown as { httpGet: typeof sellerCenterClient.httpGet }).httpGet =
+    async () => ({
+      status: 200,
+      body: `<?xml version="1.0" encoding="UTF-8"?><SuccessResponse><Body><Products>${product('4098192746', '155109315')}${product('A&amp;B-1', '1')}</Products></Body></SuccessResponse>`
+    });
+
+  const repository = new ProductRepositorySellerCenter();
+  const page = await repository.listProducts(0, 500);
+
+  assert.deepEqual(page, {
+    products: [
+      { sellerSku: '4098192746', shopSku: '155109315', status: 'active' },
+      { sellerSku: 'A&B-1', shopSku: '1', status: 'active' }
+    ]
+  });
+});
+
 test('ProductRepositorySellerCenter.listProducts accepts an explicit empty Products page', async () => {
   (sellerCenterClient as unknown as { httpGet: typeof sellerCenterClient.httpGet }).httpGet =
     async () => ({

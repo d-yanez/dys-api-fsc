@@ -33,6 +33,20 @@ function toTrimmedStringOrNull(value: unknown): string | null {
   return str.length > 0 ? str : null;
 }
 
+// The catalog parser keeps entities escaped (full 500-product pages exceed the
+// parser's entity expansion limit), so only the mapped fields are decoded here.
+function decodeXmlEntities(value: string | null): string | null {
+  if (value === null) {
+    return null;
+  }
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
 function parseNonNegativeInteger(value: unknown): number | undefined {
   const raw = toTrimmedStringOrNull(value);
   if (raw === null) {
@@ -49,11 +63,18 @@ export class ProductRepositorySellerCenter
   implements ProductRepository, ProductCatalogRepository
 {
   private xmlParser: XMLParser;
+  private catalogXmlParser: XMLParser;
 
   constructor() {
     this.xmlParser = new XMLParser({
       ignoreAttributes: false,
       attributeNamePrefix: "",
+    });
+    this.catalogXmlParser = new XMLParser({
+      ignoreAttributes: false,
+      attributeNamePrefix: "",
+      processEntities: false,
+      parseTagValue: false,
     });
   }
 
@@ -165,7 +186,7 @@ export class ProductRepositorySellerCenter
         );
       }
       const productNode = node as Record<string, unknown>;
-      const sellerSku = toTrimmedStringOrNull(productNode.SellerSku);
+      const sellerSku = decodeXmlEntities(toTrimmedStringOrNull(productNode.SellerSku));
       if (sellerSku === null) {
         throw new SellerCenterProductsError(
           "Seller Center GetProducts product is missing SellerSku",
@@ -174,8 +195,8 @@ export class ProductRepositorySellerCenter
       }
       return {
         sellerSku,
-        shopSku: toTrimmedStringOrNull(productNode.ShopSku),
-        status: toTrimmedStringOrNull(productNode.Status),
+        shopSku: decodeXmlEntities(toTrimmedStringOrNull(productNode.ShopSku)),
+        status: decodeXmlEntities(toTrimmedStringOrNull(productNode.Status)),
       };
     });
 
@@ -204,7 +225,7 @@ export class ProductRepositorySellerCenter
     const looksJson = trimmed.startsWith("{") || trimmed.startsWith("[");
     const parseXml = (): Record<string, unknown> | null => {
       try {
-        const parsed = this.xmlParser.parse(trimmed) as Record<string, unknown>;
+        const parsed = this.catalogXmlParser.parse(trimmed) as Record<string, unknown>;
         return parsed && typeof parsed === "object" ? parsed : null;
       } catch {
         return null;
