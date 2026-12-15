@@ -248,8 +248,13 @@ Reglas del request FSC:
 Mapeo de errores FSC:
 - Si FSC retorna `ErrorResponse` con `ErrorCode=1001` y mensaje `Invalid Seller Sku List...`, responder `404` (tanto si Seller Center responde HTTP `200` como HTTP `400`).
 - Cualquier otro estado no `200` (otro `ErrorCode`, body no parseable, `5xx`) responde `502`.
+- Una cantidad de stock faltante, vacía, no numérica, no finita, fraccional o negativa lanza `SellerCenterStockQuantityError` y responde `502` (nunca se transforma silenciosamente en `0`).
+- Timeout de Seller Center responde `504`.
 - Errores upstream no mapeados: `502`.
 - Errores internos inesperados: `500`.
+
+Timeout Seller Center:
+- `sellerCenterClient` aplica un timeout absoluto configurable con `SC_HTTP_TIMEOUT_MS` (default `20000` ms) a todo request `GET` y `POST` hacia Seller Center. Al expirar lanza `SellerCenterRequestTimeoutError`; no se agregan retries.
 
 Testing mínimo obligatorio:
 - Unit tests de parseo XML (`SuccessResponse` y `ErrorResponse`).
@@ -267,6 +272,14 @@ Feed status:
 - `GET /v1/feed/status/:feedId` (alias: `GET /v1/fee/status/:feedId`)
 - Consulta `FeedStatus` en Falabella con `FeedID`.
 - Respuesta efectiva: `success`, `feedId`, `status`, `action`, `creationDate`, `updatedDate`, `source`, `totalRecords`, `processedRecords`, `failedRecords`.
+
+Pending units:
+- `GET /v1/stock/:sku/pending-units`
+- Lista todas las órdenes `pending` con `GetOrders` paginado (`Limit`/`Offset` hasta una página corta y con tope de páginas; paginación incompleta o inconsistente falla).
+- Obtiene items con `GetMultipleOrderItems` por lotes (`OrderIdList`) y fallback a `GetOrderItems` por orden.
+- Filtra `SellerSku` exactamente igual al solicitado y `Status=pending`; deduplica por `OrderItemId` y rechaza cantidades de item faltantes o inválidas.
+- Respuesta `200`: `success`, `sellerSku`, `pendingUnits`, `items[{orderId,orderItemId,quantity}]`, `scannedOrders`, `complete:true`, `readAt` (RFC3339).
+- Cualquier fallo responde non-2xx con `success:false`, `error`, `message`; nunca `complete:false` con un número.
 
 Ready to ship status:
 - `POST /v1/status/ready-to-ship`

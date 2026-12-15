@@ -10,7 +10,7 @@
     "dev": "tsx watch src/interfaces/http/server.ts",
     "build": "rimraf dist && tsc",
     "start": "node dist/interfaces/http/server.js",
-    "test": "npm run build && node --test dist/tests",
+    "test": "npm run build && SC_GSC_FACILITY_ID=${SC_GSC_FACILITY_ID:-GSC-SCBFD321E8A8D71} MONGODB_URI=${MONGODB_URI:-mongodb://127.0.0.1:27017/dys_test} node --test dist/tests/*.test.js",
     "deps:policy": "node -e \"const p=require('./package.json');const bad=[];for(const s of ['dependencies','devDependencies','optionalDependencies']){for(const [n,v] of Object.entries(p[s]||{})){if(v==='latest'||v==='*')bad.push(s+':'+n+'@'+v)}} if(bad.length){console.error('Blocked dependency specs\\n'+bad.join('\\n'));process.exit(1)} console.log('deps policy ok')\"",
     "deps:install:ci": "npm ci --ignore-scripts",
     "deps:policy:lockfile": "node -e \"const fs=require('fs');const files=['pnpm-lock.yaml','package-lock.json'].filter(f=>fs.existsSync(f));if(!files.length){console.log('no lockfile found');process.exit(0)}const bad=[];for(const f of files){const t=fs.readFileSync(f,'utf8');const hosts=new Set();if(f==='package-lock.json'){for(const m of t.matchAll(/\\\"(?:resolved|tarball)\\\"\\s*:\\s*\\\"https?:\\\\/\\\\/([^\\\\/\\\"\\\\s]+)/g)){hosts.add(m[1])}}else{for(const m of t.matchAll(/(?:resolved|tarball):\\s*https?:\\/\\/([^\\/\\s]+)/g)){hosts.add(m[1])}}for(const h of hosts){if(h!=='registry.npmjs.org')bad.push(f+':'+h)}}if(bad.length){console.error('Disallowed lockfile hosts:\\n'+bad.join('\\n'));process.exit(1)}console.log('lockfile host policy ok')\""

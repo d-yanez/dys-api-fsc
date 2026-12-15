@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-14
+
+### Added
+- New endpoint `GET /v1/stock/:sku/pending-units`: reads all pending Seller Center orders with paginated `GetOrders`, fetches items via `GetMultipleOrderItems` batches (fallback per-order `GetOrderItems`), filters exact `SellerSku` + item status `pending`, deduplicates by `OrderItemId` and returns complete pending units. Any timeout, upstream error, inconsistent/incomplete pagination or invalid item quantity returns non-2xx with `success:false` and never a partial number.
+- Configurable Seller Center HTTP timeout `SC_HTTP_TIMEOUT_MS` (default `20000` ms) applied to every `GET` and `POST` call, with typed `SellerCenterRequestTimeoutError`.
+
+### Changed
+- `GET /v1/stock/:sku` no longer converts missing, blank, non-numeric, non-finite, fractional or negative quantities to `0`; it throws `SellerCenterStockQuantityError` and responds `502`. Valid stock responses and the empty-stock `404` behavior remain unchanged.
+- Seller Center timeouts on stock reads/updates and pending units map to non-2xx responses (`504` on stock and pending-units endpoints).
+- `npm test` expands `dist/tests/*.test.js` explicitly (Node 22 no longer resolves the directory argument) and supplies non-secret local fallbacks for `SC_GSC_FACILITY_ID` and `MONGODB_URI` when unset.
+
+### Testing
+- Added RED-first tests for pending-units pagination, exact SKU match, item-status filter, dedupe, invalid item quantities, upstream failures, pagination cap/inconsistency, per-order fallback, stock quantity validation, default GET/POST timeouts, and compatibility of existing `GET /v1/stock/:sku` responses and `404` behavior.
+
 ## 2026-04-20
 
 ### Fixed

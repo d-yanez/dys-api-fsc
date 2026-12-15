@@ -85,8 +85,66 @@ Códigos esperados:
 - `200`: stock encontrado
 - `400`: SKU inválido (formato)
 - `404`: SKU no encontrado en FSC (mapeo `ErrorCode=1001`, mensaje `Invalid Seller Sku List...`, con HTTP `200` o `400` desde Seller Center)
-- `502`: error upstream Falabella (otros `ErrorCode`, body no parseable, `5xx`)
+- `502`: error upstream Falabella (otros `ErrorCode`, body no parseable, `5xx`) o cantidad de stock inválida en `GetStock` (faltante, vacía, no numérica, no finita, fraccional o negativa)
+- `504`: timeout de Seller Center
 - `500`: error interno no controlado
+
+### Timeout de llamadas a Seller Center
+
+- `SC_HTTP_TIMEOUT_MS` (opcional, default: `20000`): timeout absoluto en milisegundos para llamadas HTTP `GET` y `POST` a Seller Center. Aplica a todas las integraciones, incluyendo `GetStock`, `GetOrders`, `GetMultipleOrderItems`, `GetOrderItems`, `UpdateStock` y `FeedStatus`.
+
+### GET `/v1/stock/:sku/pending-units`
+
+Obtiene las unidades pendientes de un `sellerSku` desde Seller Center. Lista todas las órdenes en estado `pending` con `GetOrders` paginado (`Limit`/`Offset` hasta una página corta, con tope de páginas), obtiene sus items (`GetMultipleOrderItems` por lotes con fallback a `GetOrderItems` por orden), conserva solo items con `SellerSku` exactamente igual al solicitado y `Status=pending`, deduplica por `OrderItemId` y suma sus cantidades. Requiere `x-api-key`.
+
+Ejemplo:
+
+```bash
+curl -H "x-api-key: xxxxx" \
+  http://localhost:8080/v1/stock/1901928641/pending-units
+```
+
+Respuesta `200`:
+
+```json
+{
+  "success": true,
+  "sellerSku": "1901928641",
+  "pendingUnits": 3,
+  "items": [
+    {
+      "orderId": "1001",
+      "orderItemId": "9001",
+      "quantity": 2
+    },
+    {
+      "orderId": "1002",
+      "orderItemId": "9002",
+      "quantity": 1
+    }
+  ],
+  "scannedOrders": 2,
+  "complete": true,
+  "readAt": "2026-12-15T10:00:00.000Z"
+}
+```
+
+Cualquier fallo (SKU inválido, timeout, error de Seller Center, paginación incompleta o inconsistente, cantidad inválida de un item) responde non-2xx y nunca devuelve un número parcial ni `complete:false` con `pendingUnits`:
+
+```json
+{
+  "success": false,
+  "error": "upstream_error",
+  "message": "Seller Center GetOrders HTTP 500"
+}
+```
+
+Códigos esperados:
+- `200`: lectura completa
+- `400`: SKU inválido (formato), `error=invalid_sku`
+- `502`: error upstream, paginación incompleta/inconsistente o cantidad inválida (`upstream_error`, `incomplete_pagination`, `inconsistent_pagination`, `invalid_quantity`)
+- `504`: timeout de Seller Center (`upstream_timeout`)
+- `500`: error interno no controlado (`internal_error`)
 
 ### PUT `/v1/stock`
 
