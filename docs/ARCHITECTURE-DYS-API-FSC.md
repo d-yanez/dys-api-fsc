@@ -285,6 +285,22 @@ Pending units:
 - Respuesta `200`: `success`, `sellerSku`, `pendingUnits`, `items[{orderId,orderItemId,quantity}]`, `scannedOrders`, `complete:true`, `readAt` (RFC3339).
 - Cualquier fallo responde non-2xx con `success:false`, `error`, `message`; nunca `complete:false` con un número. Códigos `502`: `upstream_error`, `incomplete_pagination`, `inconsistent_pagination`, `invalid_quantity`, `invalid_item`.
 
+Pending units snapshot (all SKUs):
+- `GET /v1/stock/pending-units?maxAgeSeconds=N`
+- `N` entero `0..300` (default `0` = fresco); inválido responde `400` `invalid_max_age_seconds`.
+- Un solo escaneo completo de órdenes `pending` compartido por el scanner extraído (`PendingOrdersScanner`) y agregado por `sellerSku`; mismas reglas fail-closed que el endpoint por SKU.
+- Single-flight: llamadas concurrentes comparten el escaneo en vuelo. Snapshot exitoso cacheado en memoria mientras `age <= N`; fallos nunca se cachean y todos los waiters reciben el error.
+- Respuesta `200`: `success`, `complete:true`, `readAt` (RFC3339), `scannedOrders`, `units` (solo SKUs `> 0`).
+- Logs con conteos (`scannedOrders`, `skusWithPendingUnits`, `totalPendingUnits`), `cacheHit`, `snapshotAgeMs` y `elapsedMs`, sin API keys ni datos de cliente.
+
+Products catalog:
+- `GET /v1/products?offset=&limit=`
+- `offset` entero `>= 0` (default `0`), `limit` entero `1..500` (default `500`); inválido responde `400`.
+- Lee Seller Center `GetProducts` con `Offset`/`Limit` y mapea `sellerSku`, `shopSku`, `status`.
+- Respuesta `200`: `success`, `offset`, `limit`, `total?`, `products[{sellerSku,shopSku,status}]`.
+- Respuesta malformada (sin `SuccessResponse.Body` o sin contenedor `Products`) o producto sin `SellerSku` falla con `502` (`malformed_response`), nunca una página parcial exitosa.
+- Logs con conteo de productos leídos y `elapsedMs`, sin API keys ni datos de cliente.
+
 Ready to ship status:
 - `POST /v1/status/ready-to-ship`
 - Body JSON: `orderItemIds[]`, `packageId`.

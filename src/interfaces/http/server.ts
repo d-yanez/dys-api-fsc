@@ -16,6 +16,7 @@ import { feedStatusV1Router } from './routes/feedStatusV1Routes';
 import { statusV1Router } from './routes/statusV1Routes';
 import { invoiceV1Router } from './routes/invoiceV1Routes';
 import { catalogV1Router } from './routes/catalogV1Routes';
+import { productsV1Router } from './routes/productsV1Routes';
 
 const app = express();
 
@@ -72,6 +73,7 @@ app.use('/orderItems', orderItemsRouter);
 app.use('/sku', productRouter);
 app.use('/label', documentRouter); // quedará: GET /label/order/:orderId
 app.use('/orders', ordersRouter);
+app.use('/v1/products', productsV1Router);
 app.use('/v1/stock', stockV1Router);
 app.use('/v1/stock', stockUpdateV1Router);
 app.use('/v1/feed', feedStatusV1Router);

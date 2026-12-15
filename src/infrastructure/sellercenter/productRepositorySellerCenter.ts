@@ -1,18 +1,281 @@
-import { ProductRepository } from "../../domain/products/productRepository";
+import {
+  CatalogProductPage,
+  CatalogProductSummary,
+  ProductCatalogRepository,
+  ProductRepository,
+} from "../../domain/products/productRepository";
 import { Product, ProductAttribute } from "../../domain/products/product";
 import { buildSignedUrl, httpGet } from "./sellerCenterClient";
 import { logger } from "../logger/logger";
 import { env } from "../config/env";
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 
-export class ProductRepositorySellerCenter implements ProductRepository {
+export type SellerCenterProductsErrorCode = "upstream_error" | "malformed_response";
+
+export class SellerCenterProductsError extends Error {
+  constructor(
+    message: string,
+    public readonly code: SellerCenterProductsErrorCode
+  ) {
+    super(message);
+    this.name = "SellerCenterProductsError";
+  }
+}
+
+function toTrimmedStringOrNull(value: unknown): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === "object") {
+    return null;
+  }
+  const str = String(value).trim();
+  return str.length > 0 ? str : null;
+}
+
+// The catalog parser keeps entities escaped (full 500-product pages exceed the
+// parser's entity expansion limit), so only the mapped fields are decoded here.
+function decodeXmlEntities(value: string | null): string | null {
+  if (value === null) {
+    return null;
+  }
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function parseNonNegativeInteger(value: unknown): number | undefined {
+  const raw = toTrimmedStringOrNull(value);
+  if (raw === null) {
+    return undefined;
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    return undefined;
+  }
+  return parsed;
+}
+
+export class ProductRepositorySellerCenter
+  implements ProductRepository, ProductCatalogRepository
+{
   private xmlParser: XMLParser;
+  private catalogXmlParser: XMLParser;
 
   constructor() {
     this.xmlParser = new XMLParser({
       ignoreAttributes: false,
       attributeNamePrefix: "",
     });
+    this.catalogXmlParser = new XMLParser({
+      ignoreAttributes: false,
+      attributeNamePrefix: "",
+      processEntities: false,
+      parseTagValue: false,
+    });
+  }
+
+  async listProducts(offset: number, limit: number): Promise<CatalogProductPage> {
+    const { url } = buildSignedUrl({
+      Action: "GetProducts",
+      Version: "1.0",
+      Offset: offset,
+      Limit: limit,
+    });
+
+    const { status, body } = await httpGet(url);
+
+    if (status !== 200) {
+      logger.error(
+        { status, bodyLength: body.length },
+        "❌ Non-200 response from Seller Center GetProducts"
+      );
+      throw new SellerCenterProductsError(
+        `Seller Center GetProducts HTTP ${status}`,
+        "upstream_error"
+      );
+    }
+
+    const parsed = this.parseCatalogResponse(body);
+    const success = parsed.SuccessResponse;
+    if (!success || typeof success !== "object" || Array.isArray(success)) {
+      const errorMessage = this.extractErrorMessage(parsed);
+      throw new SellerCenterProductsError(
+        errorMessage ?? "Seller Center GetProducts returned ErrorResponse",
+        "upstream_error"
+      );
+    }
+
+    const successNode = success as Record<string, unknown>;
+    const responseBody = successNode.Body;
+    if (
+      responseBody === null ||
+      responseBody === undefined ||
+      typeof responseBody !== "object" ||
+      Array.isArray(responseBody)
+    ) {
+      throw new SellerCenterProductsError(
+        "Missing Body in Seller Center GetProducts response",
+        "malformed_response"
+      );
+    }
+    const bodyNode = responseBody as Record<string, unknown>;
+
+    if (
+      !Object.prototype.hasOwnProperty.call(bodyNode, "Products") ||
+      bodyNode.Products === null ||
+      bodyNode.Products === undefined
+    ) {
+      throw new SellerCenterProductsError(
+        "Missing Products container in Seller Center GetProducts response",
+        "malformed_response"
+      );
+    }
+
+    const productsContainer = bodyNode.Products;
+    let productNodes: unknown[] = [];
+    let containerTotal: unknown;
+
+    if (typeof productsContainer === "string") {
+      if (productsContainer.trim() !== "") {
+        throw new SellerCenterProductsError(
+          "Invalid Products container in Seller Center GetProducts response",
+          "malformed_response"
+        );
+      }
+    } else if (Array.isArray(productsContainer)) {
+      productNodes = productsContainer;
+    } else if (productsContainer !== null && typeof productsContainer === "object") {
+      const container = productsContainer as Record<string, unknown>;
+      containerTotal = container.TotalCount;
+      const productNode = container.Product;
+      if (productNode === null || productNode === undefined || productNode === "") {
+        productNodes = [];
+      } else if (Array.isArray(productNode)) {
+        productNodes = productNode;
+      } else if (typeof productNode === "object") {
+        productNodes = [productNode];
+      } else {
+        throw new SellerCenterProductsError(
+          "Invalid Product node in Seller Center GetProducts response",
+          "malformed_response"
+        );
+      }
+    } else {
+      throw new SellerCenterProductsError(
+        "Invalid Products container in Seller Center GetProducts response",
+        "malformed_response"
+      );
+    }
+
+    if (productNodes.length > limit) {
+      throw new SellerCenterProductsError(
+        "Seller Center GetProducts returned more products than requested Limit",
+        "malformed_response"
+      );
+    }
+
+    const products: CatalogProductSummary[] = productNodes.map((node) => {
+      if (node === null || typeof node !== "object" || Array.isArray(node)) {
+        throw new SellerCenterProductsError(
+          "Invalid product node in Seller Center GetProducts response",
+          "malformed_response"
+        );
+      }
+      const productNode = node as Record<string, unknown>;
+      const sellerSku = decodeXmlEntities(toTrimmedStringOrNull(productNode.SellerSku));
+      if (sellerSku === null) {
+        throw new SellerCenterProductsError(
+          "Seller Center GetProducts product is missing SellerSku",
+          "malformed_response"
+        );
+      }
+      return {
+        sellerSku,
+        shopSku: decodeXmlEntities(toTrimmedStringOrNull(productNode.ShopSku)),
+        status: decodeXmlEntities(toTrimmedStringOrNull(productNode.Status)),
+      };
+    });
+
+    const head = successNode.Head;
+    const headTotal =
+      head && typeof head === "object" && !Array.isArray(head)
+        ? (head as Record<string, unknown>).TotalCount
+        : undefined;
+    const total =
+      parseNonNegativeInteger(headTotal) ??
+      parseNonNegativeInteger(bodyNode.TotalCount) ??
+      parseNonNegativeInteger(containerTotal);
+
+    return total === undefined ? { products } : { products, total };
+  }
+
+  private parseCatalogResponse(body: string): Record<string, unknown> {
+    const trimmed = body.trim();
+    if (trimmed.length === 0) {
+      throw new SellerCenterProductsError(
+        "Empty response from Seller Center GetProducts",
+        "malformed_response"
+      );
+    }
+
+    const looksJson = trimmed.startsWith("{") || trimmed.startsWith("[");
+    const parseXml = (): Record<string, unknown> | null => {
+      if (XMLValidator.validate(trimmed) !== true) {
+        return null;
+      }
+      try {
+        const parsed = this.catalogXmlParser.parse(trimmed) as Record<string, unknown>;
+        return parsed && typeof parsed === "object" ? parsed : null;
+      } catch {
+        return null;
+      }
+    };
+    const parseJson = (): Record<string, unknown> | null => {
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        return parsed && typeof parsed === "object" ? parsed : null;
+      } catch {
+        return null;
+      }
+    };
+    const hasKnownRoot = (value: Record<string, unknown> | null): value is Record<string, unknown> => {
+      if (!value) {
+        return false;
+      }
+      return "SuccessResponse" in value || "ErrorResponse" in value;
+    };
+
+    const primary = looksJson ? parseJson() : parseXml();
+    if (hasKnownRoot(primary)) {
+      return primary;
+    }
+
+    const fallback = looksJson ? parseXml() : parseJson();
+    if (hasKnownRoot(fallback)) {
+      return fallback;
+    }
+
+    throw new SellerCenterProductsError(
+      "Failed to parse Seller Center GetProducts response",
+      "malformed_response"
+    );
+  }
+
+  private extractErrorMessage(parsed: Record<string, unknown>): string | null {
+    const errorResponse = parsed.ErrorResponse;
+    if (!errorResponse || typeof errorResponse !== "object" || Array.isArray(errorResponse)) {
+      return null;
+    }
+    const head = (errorResponse as Record<string, unknown>).Head;
+    if (!head || typeof head !== "object" || Array.isArray(head)) {
+      return null;
+    }
+    const headNode = head as Record<string, unknown>;
+    return toTrimmedStringOrNull(headNode.ErrorMessage) ?? toTrimmedStringOrNull(headNode.ErrorCode);
   }
 
   async getProductBySku(sku: string): Promise<Product | null> {

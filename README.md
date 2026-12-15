@@ -149,6 +149,85 @@ Códigos esperados:
 
 Cada `OrderItem` de Seller Center es una unidad: un ítem sin la clave `Quantity` cuenta 1; un `Quantity` presente (incluido `null` o elemento vacío) debe ser entero positivo o la respuesta es `invalid_quantity`. Un item sin `Sku` falla con `invalid_item` (nunca se usa `ShopSku` como alias). Los `OrderItem` reales no traen `SellerSku`.
 
+### GET `/v1/stock/pending-units`
+
+Devuelve un snapshot agregado de unidades pendientes para todos los `sellerSku` a partir de **un solo** escaneo completo de órdenes `pending` (mismas reglas fail-closed que `GET /v1/stock/:sku/pending-units`: `Sku` exacto, `Status=pending`, dedupe por `OrderItemId`, `Quantity` ausente = 1, contenedores inválidos fallan). Single-flight: llamadas concurrentes comparten un mismo escaneo; el snapshot exitoso se cachea en memoria y se sirve mientras su edad sea `<= maxAgeSeconds`; los errores nunca se cachean y todos los waiters reciben el error. Requiere `x-api-key`.
+
+Query params:
+- `maxAgeSeconds` (opcional, entero `0..300`, default `0` = lectura fresca). Fuera de rango o no entero responde `400`.
+
+Ejemplo:
+
+```bash
+curl -H "x-api-key: xxxxx" \
+  http://localhost:8080/v1/stock/pending-units?maxAgeSeconds=180
+```
+
+Respuesta `200`:
+
+```json
+{
+  "success": true,
+  "complete": true,
+  "readAt": "2026-12-15T10:00:00.000Z",
+  "scannedOrders": 33,
+  "units": {
+    "4098192746": 2,
+    "1543210283": 3
+  }
+}
+```
+
+Solo se incluyen SKUs con unidades pendientes `> 0` (un SKU ausente equivale a `0`). Códigos esperados:
+- `200`: snapshot completo
+- `400`: `maxAgeSeconds` inválido (`error=invalid_max_age_seconds`)
+- `502`: error upstream o respuesta/paginación/items inválidos (mismos códigos que el endpoint por SKU)
+- `504`: timeout de Seller Center (`upstream_timeout`)
+- `500`: error interno no controlado (`internal_error`)
+
+Logs: `scannedOrders`, `skusWithPendingUnits`, `totalPendingUnits`, `cacheHit`, `snapshotAgeMs` y `elapsedMs`; nunca API keys ni datos de cliente.
+
+### GET `/v1/products`
+
+Lista el catálogo de Falabella desde Seller Center `GetProducts` con `Offset`/`Limit`. Requiere `x-api-key`.
+
+Query params:
+- `offset` (opcional, entero `>= 0`, default `0`)
+- `limit` (opcional, entero `1..500`, default `500`)
+
+Ejemplo:
+
+```bash
+curl -H "x-api-key: xxxxx" \
+  "http://localhost:8080/v1/products?offset=0&limit=500"
+```
+
+Respuesta `200`:
+
+```json
+{
+  "success": true,
+  "offset": 0,
+  "limit": 500,
+  "products": [
+    {
+      "sellerSku": "4098192746",
+      "shopSku": "155109315",
+      "status": "active"
+    }
+  ]
+}
+```
+
+La última página trae menos de `limit` productos (puede ser vacía). `total` es opcional y solo se incluye si Seller Center lo entrega. Cualquier respuesta malformada (sin `SuccessResponse.Body`, sin contenedor `Products`) o un producto sin `SellerSku` responde `502` y nunca devuelve una página parcial como exitosa.
+
+Códigos esperados:
+- `200`: página leída correctamente
+- `400`: `offset` o `limit` inválido (`invalid_offset` / `invalid_limit`)
+- `502`: error upstream o respuesta malformada (`upstream_error` / `malformed_response`)
+- `504`: timeout de Seller Center (`upstream_timeout`)
+- `500`: error interno no controlado (`internal_error`)
+
 ### PUT `/v1/stock`
 
 Actualiza stock de un SKU en Falabella (`UpdateStock`) con body JSON local, internamente transformado a XML.
