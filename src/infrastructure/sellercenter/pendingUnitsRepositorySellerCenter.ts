@@ -395,11 +395,11 @@ export class PendingUnitsRepositorySellerCenter implements PendingUnitsRepositor
 
     for (const rawItem of rawItems) {
       const item = rawItem.item;
-      const sellerSku = toTrimmedStringOrNull(item.SellerSku);
+      const sellerSku = toTrimmedStringOrNull(item.Sku);
 
       if (sellerSku === null) {
         throw new SellerCenterPendingUnitsError(
-          'Pending item is missing SellerSku',
+          'Pending item is missing Sku',
           'invalid_item',
           'map'
         );

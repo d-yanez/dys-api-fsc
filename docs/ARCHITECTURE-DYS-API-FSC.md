@@ -280,7 +280,7 @@ Pending units:
 - Lista todas las órdenes `pending` con `GetOrders` paginado (`Limit`/`Offset` hasta una página corta y con tope de páginas; paginación incompleta o inconsistente falla).
 - Una respuesta de `GetOrders` sin `SuccessResponse.Body` o sin contenedor `Orders`, o de items sin contenedor `OrderItems`/`Body`, falla con `upstream_error` (`502`); una lista `Orders` vacía explícita sigue siendo `0` válido.
 - Obtiene items con `GetMultipleOrderItems` por lotes (`OrderIdList`). Si el lote omite alguna orden solicitada, consulta esas órdenes con `GetOrderItems`; si siguen sin resolverse o fallan, la lectura falla (`502`) y nunca devuelve `complete:true`.
-- Filtra `SellerSku` exactamente igual al solicitado y `Status=pending`; un item sin `SellerSku` falla con `invalid_item` (`502`) y nunca se matchea usando `Sku` como alias. Deduplica por `OrderItemId`.
+- Filtra `Sku` (SKU del vendedor en el `OrderItem`; los ítems reales no traen `SellerSku`) exactamente igual al solicitado y `Status=pending`; un item sin `Sku` falla con `invalid_item` (`502`) y nunca se matchea usando `ShopSku`. Deduplica por `OrderItemId`.
 - Un item sin la clave `Quantity` cuenta 1 unidad; un `Quantity` presente (incluido `null` o elemento vacío) debe ser entero positivo o falla con `invalid_quantity` (`502`).
 - Respuesta `200`: `success`, `sellerSku`, `pendingUnits`, `items[{orderId,orderItemId,quantity}]`, `scannedOrders`, `complete:true`, `readAt` (RFC3339).
 - Cualquier fallo responde non-2xx con `success:false`, `error`, `message`; nunca `complete:false` con un número. Códigos `502`: `upstream_error`, `incomplete_pagination`, `inconsistent_pagination`, `invalid_quantity`, `invalid_item`.

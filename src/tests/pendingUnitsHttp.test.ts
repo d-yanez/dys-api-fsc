@@ -204,11 +204,11 @@ test('GET /v1/stock/:sku/pending-units maps invalid item quantity to 502 without
   });
 });
 
-test('GET /v1/stock/:sku/pending-units maps an item without SellerSku to 502 without a number', async () => {
+test('GET /v1/stock/:sku/pending-units maps an item without Sku to 502 without a number', async () => {
   const res = await callPendingUnits('1901928641', {
     async execute() {
       throw new SellerCenterPendingUnitsError(
-        'Pending item is missing SellerSku',
+        'Pending item is missing Sku',
         'invalid_item',
         'map'
       );
@@ -219,7 +219,7 @@ test('GET /v1/stock/:sku/pending-units maps an item without SellerSku to 502 wit
   assert.deepEqual(res.body, {
     success: false,
     error: 'invalid_item',
-    message: 'Pending item is missing SellerSku'
+    message: 'Pending item is missing Sku'
   });
 });
 

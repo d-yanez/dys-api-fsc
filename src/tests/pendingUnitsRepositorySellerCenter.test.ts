@@ -76,8 +76,8 @@ function itemsXml(items: ItemXmlInput[]): string {
     .map((item) => {
       const orderIdXml = item.orderId ? `<OrderId>${item.orderId}</OrderId>` : '';
       const sellerSkuXml =
-        item.sellerSku !== undefined ? `<SellerSku>${item.sellerSku}</SellerSku>` : '';
-      const skuXml = item.sku !== undefined ? `<Sku>${item.sku}</Sku>` : '';
+        item.sellerSku !== undefined ? `<Sku>${item.sellerSku}</Sku>` : '';
+      const skuXml = item.sku !== undefined ? `<ShopSku>${item.sku}</ShopSku>` : '';
       const statusXml = item.status !== undefined ? `<Status>${item.status}</Status>` : '';
       const quantityXml =
         item.quantityXml !== undefined ? item.quantityXml : '<Quantity>1</Quantity>';
@@ -148,7 +148,7 @@ test('PendingUnitsRepositorySellerCenter paginates all pending orders until a sh
   ]);
 });
 
-test('PendingUnitsRepositorySellerCenter keeps only items whose SellerSku equals the requested sku exactly', async () => {
+test('PendingUnitsRepositorySellerCenter keeps only items whose Sku (seller SKU) equals the requested sku exactly', async () => {
   stubHttpGet(async (url) => {
     if (isAction(url, 'GetOrders')) {
       return { status: 200, body: ordersXml(['1001']) };
@@ -624,7 +624,7 @@ test('PendingUnitsRepositorySellerCenter rejects a present null item Quantity', 
                   {
                     OrderItemId: '9001',
                     OrderId: '1001',
-                    SellerSku: '1901928641',
+                    Sku: '1901928641',
                     Status: 'pending',
                     Quantity: null
                   }
@@ -650,7 +650,7 @@ test('PendingUnitsRepositorySellerCenter rejects a present null item Quantity', 
   );
 });
 
-test('PendingUnitsRepositorySellerCenter fails closed when an item has no SellerSku even if Sku matches', async () => {
+test('PendingUnitsRepositorySellerCenter fails closed when an item has no Sku even if ShopSku matches', async () => {
   stubHttpGet(async (url) => {
     if (isAction(url, 'GetOrders')) {
       return { status: 200, body: ordersXml(['1001']) };

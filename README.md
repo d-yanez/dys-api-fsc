@@ -96,7 +96,7 @@ Códigos esperados:
 
 ### GET `/v1/stock/:sku/pending-units`
 
-Obtiene las unidades pendientes de un `sellerSku` desde Seller Center. Lista todas las órdenes en estado `pending` con `GetOrders` paginado (`Limit`/`Offset` hasta una página corta, con tope de páginas), obtiene sus items (`GetMultipleOrderItems` por lotes con fallback a `GetOrderItems` por orden; si un lote omite alguna orden solicitada, esas órdenes se consultan con `GetOrderItems` y si siguen sin resolverse la lectura falla), conserva solo items con `SellerSku` exactamente igual al solicitado y `Status=pending`, deduplica por `OrderItemId` y suma sus cantidades. Requiere `x-api-key`.
+Obtiene las unidades pendientes de un `sellerSku` desde Seller Center. Lista todas las órdenes en estado `pending` con `GetOrders` paginado (`Limit`/`Offset` hasta una página corta, con tope de páginas), obtiene sus items (`GetMultipleOrderItems` por lotes con fallback a `GetOrderItems` por orden; si un lote omite alguna orden solicitada, esas órdenes se consultan con `GetOrderItems` y si siguen sin resolverse la lectura falla), conserva solo items cuyo `Sku` (SKU del vendedor en el `OrderItem` de Seller Center) es exactamente igual al solicitado y `Status=pending`, deduplica por `OrderItemId` y suma sus cantidades. Requiere `x-api-key`.
 
 Ejemplo:
 
@@ -130,7 +130,7 @@ Respuesta `200`:
 }
 ```
 
-Cualquier fallo (SKU inválido, timeout, error de Seller Center, respuesta sin `Body`/`Orders`/`OrderItems`, paginación incompleta o inconsistente, item sin `SellerSku` o cantidad inválida de un item) responde non-2xx y nunca devuelve un número parcial ni `complete:false` con `pendingUnits`:
+Cualquier fallo (SKU inválido, timeout, error de Seller Center, respuesta sin `Body`/`Orders`/`OrderItems`, paginación incompleta o inconsistente, item sin `Sku` o cantidad inválida de un item) responde non-2xx y nunca devuelve un número parcial ni `complete:false` con `pendingUnits`:
 
 ```json
 {
@@ -147,7 +147,7 @@ Códigos esperados:
 - `504`: timeout de Seller Center (`upstream_timeout`)
 - `500`: error interno no controlado (`internal_error`)
 
-Cada `OrderItem` de Seller Center es una unidad: un ítem sin la clave `Quantity` cuenta 1; un `Quantity` presente (incluido `null` o elemento vacío) debe ser entero positivo o la respuesta es `invalid_quantity`. Un item sin `SellerSku` falla con `invalid_item` (nunca se usa `Sku` como alias).
+Cada `OrderItem` de Seller Center es una unidad: un ítem sin la clave `Quantity` cuenta 1; un `Quantity` presente (incluido `null` o elemento vacío) debe ser entero positivo o la respuesta es `invalid_quantity`. Un item sin `Sku` falla con `invalid_item` (nunca se usa `ShopSku` como alias). Los `OrderItem` reales no traen `SellerSku`.
 
 ### PUT `/v1/stock`
 
