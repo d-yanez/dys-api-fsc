@@ -326,8 +326,8 @@ test('ProductRepositorySellerCenter.listProducts parses a real-size page whose d
 
   assert.deepEqual(page, {
     products: [
-      { sellerSku: '4098192746', shopSku: '155109315', status: 'active' },
-      { sellerSku: 'A&B-1', shopSku: '1', status: 'active' }
+      { sellerSku: '4098192746', shopSku: '155109315', status: 'active', name: 'Set & caja' },
+      { sellerSku: 'A&B-1', shopSku: '1', status: 'active', name: 'Set & caja' }
     ]
   });
 });

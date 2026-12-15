@@ -193,11 +193,16 @@ export class ProductRepositorySellerCenter
           "malformed_response"
         );
       }
-      return {
+      const summary: CatalogProductSummary = {
         sellerSku,
         shopSku: decodeXmlEntities(toTrimmedStringOrNull(productNode.ShopSku)),
         status: decodeXmlEntities(toTrimmedStringOrNull(productNode.Status)),
       };
+      const name = decodeXmlEntities(toTrimmedStringOrNull(productNode.Name));
+      if (name !== null) {
+        summary.name = name;
+      }
+      return summary;
     });
 
     const head = successNode.Head;
