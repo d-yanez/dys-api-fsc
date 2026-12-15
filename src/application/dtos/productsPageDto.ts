@@ -2,6 +2,7 @@ export interface ProductSummaryDto {
   sellerSku: string;
   shopSku: string | null;
   status: string | null;
+  name?: string;
 }
 
 export interface ProductsPageDto {

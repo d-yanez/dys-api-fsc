@@ -213,13 +213,14 @@ Respuesta `200`:
     {
       "sellerSku": "4098192746",
       "shopSku": "155109315",
-      "status": "active"
+      "status": "active",
+      "name": "Collar Katseye Pop Star Academy"
     }
   ]
 }
 ```
 
-La última página trae menos de `limit` productos (puede ser vacía). `total` es opcional y solo se incluye si Seller Center lo entrega. Cualquier respuesta malformada (sin `SuccessResponse.Body`, sin contenedor `Products`) o un producto sin `SellerSku` responde `502` y nunca devuelve una página parcial como exitosa.
+`name` es el nombre del producto (`Name` de GetProducts, misma llamada) y se omite cuando Seller Center no lo entrega. La última página trae menos de `limit` productos (puede ser vacía). `total` es opcional y solo se incluye si Seller Center lo entrega. Cualquier respuesta malformada (sin `SuccessResponse.Body`, sin contenedor `Products`) o un producto sin `SellerSku` responde `502` y nunca devuelve una página parcial como exitosa.
 
 Códigos esperados:
 - `200`: página leída correctamente

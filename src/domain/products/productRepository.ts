@@ -10,6 +10,8 @@ export interface CatalogProductSummary {
   sellerSku: string;
   shopSku: string | null;
   status: string | null;
+  /** Product name; omitted when Seller Center returns none. */
+  name?: string;
 }
 
 export interface CatalogProductPage {
