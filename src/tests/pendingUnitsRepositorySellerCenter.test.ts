@@ -227,8 +227,34 @@ test('PendingUnitsRepositorySellerCenter deduplicates matching items by OrderIte
   ]);
 });
 
+test('PendingUnitsRepositorySellerCenter counts an item without Quantity as one unit', async () => {
+  stubHttpGet(async (url) => {
+    if (isAction(url, 'GetOrders')) {
+      return { status: 200, body: ordersXml(['1001', '1002']) };
+    }
+    if (isAction(url, 'GetMultipleOrderItems')) {
+      return {
+        status: 200,
+        body: itemsXml([
+          { orderItemId: '9001', orderId: '1001', sellerSku: '1901928641', status: 'pending', quantityXml: '' },
+          { orderItemId: '9002', orderId: '1002', sellerSku: '1901928641', status: 'pending', quantityXml: '' }
+        ])
+      };
+    }
+    throw new Error(`Unexpected action for url ${url}`);
+  });
+
+  const repository = new PendingUnitsRepositorySellerCenter({ pageSize: 10 });
+  const result = await repository.getPendingUnitsBySku('1901928641');
+
+  assert.equal(result.pendingUnits, 2);
+  assert.deepEqual(result.items, [
+    { orderId: '1001', orderItemId: '9001', quantity: 1 },
+    { orderId: '1002', orderItemId: '9002', quantity: 1 }
+  ]);
+});
+
 const invalidItemQuantityCases: Array<{ name: string; quantityXml?: string }> = [
-  { name: 'missing', quantityXml: '' },
   { name: 'blank', quantityXml: '<Quantity>   </Quantity>' },
   { name: 'non-numeric', quantityXml: '<Quantity>abc</Quantity>' },
   { name: 'non-finite', quantityXml: '<Quantity>Infinity</Quantity>' },

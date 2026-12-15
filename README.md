@@ -144,6 +144,8 @@ Códigos esperados:
 - `400`: SKU inválido (formato), `error=invalid_sku`
 - `502`: error upstream, paginación incompleta/inconsistente o cantidad inválida (`upstream_error`, `incomplete_pagination`, `inconsistent_pagination`, `invalid_quantity`)
 - `504`: timeout de Seller Center (`upstream_timeout`)
+
+Cada `OrderItem` de Seller Center es una unidad: un ítem sin `Quantity` cuenta 1; un `Quantity` presente debe ser entero positivo o la respuesta es `invalid_quantity`.
 - `500`: error interno no controlado (`internal_error`)
 
 ### PUT `/v1/stock`

@@ -127,8 +127,11 @@ function invalidQuantityError(reason: string): SellerCenterPendingUnitsError {
 function parsePendingItemQuantity(item: Record<string, unknown>): number {
   const raw = item.Quantity ?? item.ItemQuantity;
 
+  // Seller Center returns one OrderItem per unit and production GetMultipleOrderItems
+  // responses carry no Quantity element, so an absent quantity is one unit. A
+  // quantity that is present must still be a valid positive integer.
   if (raw === null || raw === undefined) {
-    throw invalidQuantityError('missing');
+    return 1;
   }
 
   if (typeof raw === 'number') {
