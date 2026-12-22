@@ -248,7 +248,8 @@ Reglas del request FSC:
 Mapeo de errores FSC:
 - Si FSC retorna `ErrorResponse` con `ErrorCode=1001` y mensaje `Invalid Seller Sku List...`, responder `404` (tanto si Seller Center responde HTTP `200` como HTTP `400`).
 - Cualquier otro estado no `200` (otro `ErrorCode`, body no parseable, `5xx`) responde `502`.
-- Una cantidad de stock faltante, vacía, no numérica, no finita, fraccional o negativa lanza `SellerCenterStockQuantityError` y responde `502` (nunca se transforma silenciosamente en `0`).
+- Una cantidad de stock faltante, vacía, no numérica, no finita o fraccional lanza `SellerCenterStockQuantityError` y responde `502` (nunca se transforma silenciosamente en `0`).
+- Una cantidad entera negativa, con todas las bodegas legibles, lanza `SellerCenterNegativeStockError` y responde `422` con `details.code=negative_stock` y `details.warehouses`; el log de error incluye las mismas bodegas.
 - Timeout de Seller Center responde `504`.
 - Errores upstream no mapeados: `502`.
 - Errores internos inesperados: `500`.

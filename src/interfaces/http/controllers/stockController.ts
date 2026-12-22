@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { logger } from '../../../infrastructure/logger/logger';
 import {
   SellerCenterGetStockError,
+  SellerCenterNegativeStockError,
   SellerCenterStockNotFoundError,
   SellerCenterStockQuantityError
 } from '../../../infrastructure/sellercenter/stockRepositorySellerCenter';
@@ -30,6 +31,8 @@ export class StockController {
         fscErrorCode = err.errorCode;
       } else if (err instanceof SellerCenterStockNotFoundError) {
         fscErrorCode = 'stock_not_found';
+      } else if (err instanceof SellerCenterNegativeStockError) {
+        fscErrorCode = 'negative_stock';
       } else if (err instanceof SellerCenterStockQuantityError) {
         fscErrorCode = 'invalid_stock_quantity';
       } else if (isTimeout) {
@@ -44,7 +47,8 @@ export class StockController {
           url: req.originalUrl,
           requestId: req.headers['x-request-id'],
           sku,
-          fscErrorCode
+          fscErrorCode,
+          ...(err instanceof SellerCenterNegativeStockError ? { warehouses: err.warehouses } : {})
         },
         '❌ Error in StockController.getStockBySku'
       );
@@ -56,6 +60,17 @@ export class StockController {
       if (isTimeout) {
         return res.status(504).json({
           error: 'Error consultando Falabella Seller Center GetStock'
+        });
+      }
+
+      if (err instanceof SellerCenterNegativeStockError) {
+        return res.status(422).json({
+          error: 'Stock negativo en Falabella Seller Center',
+          details: {
+            code: 'negative_stock',
+            sku: err.sku,
+            warehouses: err.warehouses
+          }
         });
       }
 
