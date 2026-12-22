@@ -44,6 +44,17 @@ export class SellerCenterStockQuantityError extends Error {
   }
 }
 
+// Every quantity was readable but at least one is below zero. It carries all the
+// warehouses so a caller can tell which facility is negative; it is never read as 0.
+export class SellerCenterNegativeStockError extends SellerCenterStockQuantityError {
+  constructor(
+    sku: string,
+    public readonly warehouses: StockWarehouse[]
+  ) {
+    super(sku, 'negative');
+  }
+}
+
 export class SellerCenterUpdateStockError extends Error {
   constructor(
     message: string,
@@ -79,6 +90,8 @@ function toTrimmedStringOrNull(value: unknown): string | null {
   return str.length > 0 ? str : null;
 }
 
+// Accepts negative integers: getStockBySku reports them as SellerCenterNegativeStockError
+// once every warehouse has been read.
 function parseRequiredStockQuantity(value: unknown, sku: string): number {
   if (value === null || value === undefined) {
     throw new SellerCenterStockQuantityError(sku, 'missing');
@@ -87,9 +100,6 @@ function parseRequiredStockQuantity(value: unknown, sku: string): number {
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
       throw new SellerCenterStockQuantityError(sku, 'non-finite');
-    }
-    if (value < 0) {
-      throw new SellerCenterStockQuantityError(sku, 'negative');
     }
     if (!Number.isInteger(value)) {
       throw new SellerCenterStockQuantityError(sku, 'fractional');
@@ -108,9 +118,6 @@ function parseRequiredStockQuantity(value: unknown, sku: string): number {
     }
     if (!Number.isFinite(parsed)) {
       throw new SellerCenterStockQuantityError(sku, 'non-finite');
-    }
-    if (parsed < 0) {
-      throw new SellerCenterStockQuantityError(sku, 'negative');
     }
     if (!Number.isInteger(parsed)) {
       throw new SellerCenterStockQuantityError(sku, 'fractional');
@@ -296,6 +303,10 @@ export class StockRepositorySellerCenter
         quantity
       };
     });
+
+    if (warehouses.some((warehouse) => warehouse.quantity < 0)) {
+      throw new SellerCenterNegativeStockError(sku, warehouses);
+    }
 
     const totalQuantity = warehouses.reduce((acc, item) => acc + item.quantity, 0);
 
